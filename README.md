@@ -1,6 +1,15 @@
 # District 4 Tool
 
-**Who Wants to Be Heaven’s Millionaire?** is available at `/bible-games`.
+**Bible Race (Beta)** is integrated at `/bible-games/race`. `/bible-games` now
+offers a choice of Bible Race or Heaven’s Millionaire. See
+[Bible Race beta setup and validation](deployment/BIBLE_RACE_ONLINE_BETA.md)
+for account storage, phone audio, tests and the WebSocket deployment setup.
+Existing District website and Millionaire sessions sign into Bible Race
+automatically; those players do not need another game login or password.
+Both games load the same 3,382-question Bible Race bank. Join room shows active
+rooms; enter with a code or ask the creator to accept your request.
+
+**Who Wants to Be Heaven’s Millionaire?** is available at `/bible-games/millionaire`.
 It uses a separate persistent game database, compressed local player portraits,
 the supplied music, a 3,382-question bank with character studies and two quiz books,
 random questions across all topics within each level with different categories

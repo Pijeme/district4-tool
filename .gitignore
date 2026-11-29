@@ -37,3 +37,5 @@ bible_study*.db*
 
 # Standalone Android source packages stay local.
 deployment/android-source-*.zip
+
+bible_race_photos/

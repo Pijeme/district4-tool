@@ -1,0 +1,1059 @@
+{
+  "characters": {
+    "donkey": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/donkey/donkey_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1312,
+          1199
+        ],
+        "original_bounds": [
+          171,
+          11,
+          1014,
+          1177
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/donkey/donkey_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          155,
+          25,
+          1060,
+          1227
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/donkey/donkey_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          51,
+          10,
+          1129,
+          1230
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/donkey/donkey_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          196,
+          4,
+          1068,
+          1252
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/donkey/donkey_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          62,
+          53,
+          1201,
+          1214
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/donkey/donkey_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          111,
+          13,
+          982,
+          1238
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/donkey/donkey_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1312,
+          1199
+        ],
+        "original_bounds": [
+          250,
+          0,
+          1171,
+          1180
+        ]
+      }
+    },
+    "eagle": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/eagle/eagle_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          166,
+          14,
+          1110,
+          1239
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/eagle/eagle_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          142,
+          24,
+          1045,
+          1233
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/eagle/eagle_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          28,
+          42,
+          1213,
+          1178
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/eagle/eagle_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          16,
+          37,
+          1239,
+          1228
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/eagle/eagle_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          214,
+          54,
+          1045,
+          1222
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/eagle/eagle_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          75,
+          29,
+          1152,
+          1241
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/eagle/eagle_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          143,
+          9,
+          1105,
+          1233
+        ]
+      }
+    },
+    "dove": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/dove/dove_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          95,
+          24,
+          1076,
+          1226
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/dove/dove_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          92,
+          0,
+          1091,
+          1188
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/dove/dove_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1312,
+          1199
+        ],
+        "original_bounds": [
+          93,
+          106,
+          1232,
+          1098
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/dove/dove_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          26,
+          109,
+          1240,
+          1163
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/dove/dove_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          50,
+          25,
+          1055,
+          1197
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/dove/dove_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          8,
+          58,
+          1254,
+          1217
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/dove/dove_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          195,
+          32,
+          1067,
+          1190
+        ]
+      }
+    },
+    "lion": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/lion/lion_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          102,
+          8,
+          1086,
+          1237
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/lion/lion_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          73,
+          19,
+          1149,
+          1226
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/lion/lion_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          89,
+          17,
+          1186,
+          1244
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/lion/lion_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          103,
+          8,
+          1148,
+          1239
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/lion/lion_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          104,
+          23,
+          1122,
+          1234
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/lion/lion_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          73,
+          9,
+          1173,
+          1217
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/lion/lion_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          106,
+          5,
+          1101,
+          1234
+        ]
+      }
+    },
+    "lamb": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/lamb/lamb_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          143,
+          11,
+          1108,
+          1242
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/lamb/lamb_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          186,
+          33,
+          1119,
+          1222
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/lamb/lamb_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1315,
+          1196
+        ],
+        "original_bounds": [
+          133,
+          23,
+          1226,
+          1181
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/lamb/lamb_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          74,
+          18,
+          1022,
+          1244
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/lamb/lamb_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          111,
+          0,
+          1188,
+          1241
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/lamb/lamb_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          85,
+          0,
+          1151,
+          1238
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/lamb/lamb_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          142,
+          8,
+          1101,
+          1240
+        ]
+      }
+    },
+    "camel": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/camel/camel_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          205,
+          178,
+          821,
+          968
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/camel/camel_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          218,
+          178,
+          801,
+          967
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/camel/camel_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          151,
+          16,
+          1011,
+          1232
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/camel/camel_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          198,
+          167,
+          825,
+          965
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/camel/camel_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          148,
+          152,
+          875,
+          968
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/camel/camel_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          149,
+          61,
+          872,
+          970
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/camel/camel_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          88,
+          47,
+          936,
+          962
+        ]
+      }
+    },
+    "deer": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/deer/deer_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          250,
+          117,
+          778,
+          976
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/deer/deer_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          274,
+          112,
+          752,
+          976
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/deer/deer_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1254,
+          1254
+        ],
+        "original_bounds": [
+          195,
+          26,
+          1028,
+          1221
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/deer/deer_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          239,
+          118,
+          786,
+          977
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/deer/deer_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          216,
+          90,
+          803,
+          974
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/deer/deer_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          177,
+          44,
+          845,
+          975
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/deer/deer_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          126,
+          25,
+          899,
+          975
+        ]
+      }
+    },
+    "ant": {
+      "idle": {
+        "url": "/static/bible_race/assets/characters/ant/ant_idle.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          209,
+          67,
+          814,
+          957
+        ]
+      },
+      "turning": {
+        "url": "/static/bible_race/assets/characters/ant/ant_turning.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          190,
+          67,
+          834,
+          956
+        ]
+      },
+      "running": {
+        "url": "/static/bible_race/assets/characters/ant/ant_running.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          231,
+          67,
+          793,
+          958
+        ]
+      },
+      "happy": {
+        "url": "/static/bible_race/assets/characters/ant/ant_happy.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          207,
+          67,
+          816,
+          956
+        ]
+      },
+      "sad": {
+        "url": "/static/bible_race/assets/characters/ant/ant_sad.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          77,
+          69,
+          947,
+          956
+        ]
+      },
+      "surprised": {
+        "url": "/static/bible_race/assets/characters/ant/ant_surprised.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          156,
+          67,
+          866,
+          957
+        ]
+      },
+      "frozen": {
+        "url": "/static/bible_race/assets/characters/ant/ant_frozen.webp",
+        "anchor": [
+          0.5,
+          0.96875
+        ],
+        "scale": 1,
+        "original_size": [
+          1024,
+          1024
+        ],
+        "original_bounds": [
+          110,
+          68,
+          914,
+          957
+        ]
+      }
+    }
+  },
+  "backgrounds": [
+    {
+      "url": "/static/bible_race/assets/backgrounds/zone_01_pastures.webp",
+      "size": [
+        1672,
+        941
+      ]
+    },
+    {
+      "url": "/static/bible_race/assets/backgrounds/zone_02_wilderness.webp",
+      "size": [
+        1672,
+        941
+      ]
+    },
+    {
+      "url": "/static/bible_race/assets/backgrounds/zone_03_mountains.webp",
+      "size": [
+        1672,
+        941
+      ]
+    },
+    {
+      "url": "/static/bible_race/assets/backgrounds/zone_04_destination.webp",
+      "size": [
+        1672,
+        941
+      ]
+    }
+  ],
+  "home": "/static/bible_race/assets/ui/home_screen.webp"
+}

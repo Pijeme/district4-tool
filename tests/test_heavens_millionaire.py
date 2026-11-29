@@ -113,29 +113,40 @@ class MillionaireTests(unittest.TestCase):
             self.assertEqual(json.loads(conn.execute('SELECT payload FROM game_questions WHERE id=?',(before[0][0],)).fetchone()[0])['question'],updated['question'])
         self.assertEqual(self.client.get('/bible-games/api/state/'+self.state['id']).get_json()['state']['question'],self.state['question'])
 
-    def test_full_niv_verse_replacements_preserve_all_other_questions(self):
+    def test_millionaire_uses_the_same_canonical_bank_as_bible_race(self):
+        canonical=ROOT/'bible_race_online'/'question bank.json'
+        self.assertEqual(Path(self.app.config['HEAVENS_MILLIONAIRE_QUESTIONS']),canonical)
+        shared=json.loads(canonical.read_text(encoding='utf-8'))
+        self.assertEqual(shared,json.loads((ROOT/'heavens_millionaire_questions.json').read_text(encoding='utf-8')))
+        with self.app.app_context():
+            actual={row['id']:json.loads(row['payload']) for row in hm.db().execute('SELECT id,payload FROM game_questions WHERE enabled=1')}
+        self.assertEqual(actual,{q['id']:q for q in shared['questions']})
+
+    def test_merged_bank_contains_full_niv_verses_and_loads_without_other_files(self):
         from collections import Counter
         path = ROOT / 'heavens_millionaire_questions.json'
-        original = json.loads(path.read_text(encoding='utf-8'))
+        stored = json.loads(path.read_text(encoding='utf-8'))
         updated, digest = hm.read_question_bank(path)
         self.assertEqual(len(updated['questions']), 3382)
-        self.assertNotEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(updated, stored)
+        self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
+        standalone = self.directory / path.name
+        standalone.write_bytes(path.read_bytes())
+        self.assertEqual(hm.read_question_bank(standalone), (updated, digest))
+        self.assertEqual(len({q['id'] for q in updated['questions']}), 3382)
         changed = []
-        for old, new in zip(original['questions'], updated['questions']):
-            self.assertEqual(old['id'], new['id'])
-            if not old['question'].startswith('Identify the NIV Bible reference that begins'):
-                self.assertEqual(old, new)
-                self.assertEqual(original['repeat_keys_by_id'][old['id']],
-                                 updated['repeat_keys_by_id'][new['id']])
+        for new in updated['questions']:
+            self.assertFalse(new['question'].startswith('Identify the NIV Bible reference that begins'))
+            if not new['question'].startswith('Where in the Bible is this verse found?\n\n'):
                 continue
             changed.append(new)
-            self.assertEqual(old['stage'], new['stage'])
-            self.assertEqual(old['category'], new['category'])
-            self.assertEqual(old['game_questions'], new['game_questions'])
-            self.assertTrue(new['question'].startswith('Where in the Bible is this verse found?\n\n'))
+            self.assertEqual(new['category'], 'Identify the Bible Verse')
+            self.assertTrue(new['question'].split('\n\n', 1)[1].strip())
             self.assertEqual(len(set(new['options'])), 4)
             self.assertEqual(new['options'][new['correct_index']], new['source'])
             self.assertEqual(new['answer'], new['source'])
+            self.assertEqual(updated['repeat_keys_by_id'][new['id']],
+                             ['id:' + new['id'], 'verse-location:' + new['source'].casefold()])
         self.assertEqual(Counter(q['stage'] for q in changed),
                          {'Beginner': 60, 'Intermediate': 60, 'Advanced': 10})
         self.assertEqual(len({q['source'] for q in changed}), 130)
@@ -716,7 +727,9 @@ class MillionaireTests(unittest.TestCase):
 
     def test_source_book_titles_hidden_until_explanation(self):
         questions=json.loads((ROOT/'heavens_millionaire_questions.json').read_text(encoding='utf-8'))['questions']
-        forbidden=r'Thompson|Wiersbe|Shelley|Church History in Plain|50 People Every|\bNIV\b'
+        # A translation label such as "(NIV)" is part of the shared question;
+        # publication/author attributions still stay in the answer explanation.
+        forbidden=r'Thompson|Wiersbe|Shelley|Church History in Plain|50 People Every'
         for question in questions:
             self.assertIsNone(re.search(forbidden,hm.question_prompt(question),re.I),question['id'])
             with patch.object(hm,'scripture_context',return_value='Complete passage context.'):
@@ -732,19 +745,23 @@ class MillionaireTests(unittest.TestCase):
         from collections import Counter
         questions=json.loads((ROOT/'heavens_millionaire_questions.json').read_text(encoding='utf-8'))['questions']
         studies=[q for q in questions if q.get('source_detail',{}).get('type')=='character_study']
-        retained=[q for q in questions if q not in studies and hm.question_pool(q)=='previous']
+        # The 130 verse replacements are covered by the merged-bank test above.
+        retained=[q for q in questions if q not in studies and hm.question_pool(q)=='previous'
+                  and not q['question'].startswith('Where in the Bible is this verse found?\n\n')]
         digest=lambda data:hashlib.sha256(json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
         self.assertEqual(len(studies),1035)
         self.assertEqual(len({q['question'] for q in studies}),1035)
         self.assertEqual(Counter(q['stage'] for q in studies),dict(Beginner=340,Intermediate=270,Advanced=290,Expert=135))
         self.assertEqual({q['source_detail']['character'] for q in studies},
                          {'Noah','Abraham','Jacob','Joseph','Joshua','Gideon','Samuel','David','Solomon','Elijah','Elisha','Daniel'})
-        self.assertEqual(len(retained),565)
-        self.assertEqual(digest(retained),'5b5660c184a6729c0c4481b588bee1c84cac7e9fcb29f4a3a438f238839dae35')
+        self.assertEqual(len(retained),435)
+        self.assertEqual(digest(retained),'7e1ca15af23dece0d823b2ae3fd7b07161ca6f8bf5828f445aef3f84fb408828')
         self.assertEqual(digest([q for q in questions if q['stage']=='Master' and hm.question_pool(q)=='previous']),
                          '61e5a6b52d9b1a1edba83cdb5b912b2940cf3b62b64afb5cd4344fcf948ee5f0')
         for q in questions:
-            if q.get('source_type')=='scripture':
+            # This checks removal of legacy book-heading questions. The added
+            # quiz books can legitimately ask about Jesus "heading to Jerusalem".
+            if q.get('source_type')=='scripture' and hm.question_pool(q)=='previous':
                 self.assertIsNone(re.search(r'heading|headed|section|chapter titled|biographical heading',q['question'],re.I),q['id'])
 
     def test_each_level_draws_from_all_categories_except_its_neighbors(self):
