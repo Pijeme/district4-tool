@@ -286,3 +286,32 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
  .round-reveal .round-winners:not([data-count="1"]):not([data-count="2"]) .winner-callout small{font-size:.6rem;padding:1px}
  .round-reveal .neutral-results{margin:0}
 }
+
+/* Correct players above, the answer in the center, other results below. */
+.race-app #round-reveal:not([hidden]){display:grid;grid-template-rows:minmax(0,1fr) auto minmax(0,1fr);gap:0;height:min(670px,calc(100svh - var(--race-bar) - 24px));padding:4px 8px;background:transparent;box-shadow:none;border:0;border-radius:0;overflow:hidden;pointer-events:none}
+#round-reveal .round-correct-results,#round-reveal .round-other-results{min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px 8px;scrollbar-width:thin;pointer-events:auto}
+#round-reveal .round-correct-results{display:grid;align-content:end}
+#round-reveal .round-answer-panel{order:0;grid-row:2;width:92%;margin:12px auto;padding:10px 28px;pointer-events:auto}
+#round-reveal .round-answer-panel p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#round-reveal .round-winners{display:grid;grid-template-columns:repeat(var(--celebration-columns,4),minmax(0,1fr));gap:10px;align-items:center;width:100%;margin:0 auto}
+#round-reveal .round-winners[data-count="1"]{max-width:70%}
+.race-app #round-reveal .round-winners .round-racer{--winner-height:var(--celebration-card-height,90px);width:100%;max-width:none;height:var(--winner-height);grid-template:1fr / 46% 54%;padding:0 4px}
+#round-reveal .winner-callout strong{font-size:clamp(.8rem,12cqw,1.8rem);-webkit-text-stroke:1px #321222}
+#round-reveal .winner-callout b{font-size:clamp(.62rem,9cqw,1rem);padding:2px 3px}
+#round-reveal .winner-callout small{font-size:clamp(.55rem,7cqw,.8rem);padding:1px}
+#round-reveal .round-misses{gap:10px;padding-bottom:8px}
+#round-reveal .round-misses .round-racer{width:clamp(56px,13%,100px);font-size:.7rem}
+#round-reveal .neutral-results{background:#fff2c7;border:2px solid #28162c;color:#352030;margin:8px 0 0;box-shadow:2px 3px #28162c}
+@media(max-width:640px){
+ #round-reveal .round-answer-panel{width:94%;padding:9px 20px;margin:12px auto}
+ #round-reveal .round-answer-panel h2{font-size:1.35rem}
+ #round-reveal .round-answer-panel p{font-size:.78rem}
+ #round-reveal .round-reference{font-size:.72rem}
+ #round-reveal .round-correct-results,#round-reveal .round-other-results{padding:12px 5px}
+ #round-reveal .round-misses img{height:34px}
+}
+@media(max-height:500px){
+ #round-reveal .round-answer-panel p{-webkit-line-clamp:1}
+ #round-reveal .round-answer-panel h2{font-size:1.15rem}
+ #round-reveal .round-answer-panel{padding-top:5px;padding-bottom:5px}
+}
