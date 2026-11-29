@@ -5,6 +5,7 @@ unchanged. One threaded server process owns timers. SQLite persists each room
 and its relational results atomically in a separate game database.
 """
 import hashlib
+import copy
 import hmac
 import io
 import json
@@ -784,6 +785,46 @@ def admin_reset():
                    (generate_password_hash(password),generate_password_hash(code),ident))
     rt.revoke(ident)
     return jsonify(ok=True,temporary_password=password,recovery_code=code)
+
+
+@game.post('/api/admin/reset-game')
+def reset_game_records():
+    """Clear race history/scores atomically, preserving identities and portraits."""
+    developer()
+    if payload().get('confirm')!='RESET':
+        raise RequestError('Type RESET to confirm clearing Bible Race records.')
+    rt=runtime()
+    with rt.lock:
+        with rt.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            saved=db.execute('SELECT room_key,payload FROM online_states').fetchall()
+            states={row['room_key']:json.loads(row['payload']) for row in saved}
+            if (any(e.room['status']=='playing' for e in rt.engines.values()) or
+                    any((s.get('room') or {}).get('status')=='playing' for s in states.values())):
+                raise RequestError('Finish the active races before resetting records.',409)
+            cleared={name:db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0]
+                     for name,table in [('scores','online_scores'),('questions_played','rounds'),('matches','matches')]}
+            # Clear archived match pointers too, so a reconnect cannot recreate scores.
+            for key,state in states.items():
+                room=state.get('room')
+                if not room:
+                    continue
+                room['match']=None
+                if room['status']=='finished':room['status']='lobby'
+                for player in room['players']:
+                    GameEngine._reset_player(player)
+                    player['ready']=False
+                state['version']+=1
+                db.execute('UPDATE online_states SET payload=?,updated_at=? WHERE room_key=?',
+                           (json.dumps(state),rt.clock(),key))
+                db.execute('UPDATE rooms SET status=? WHERE id=?',(room['status'],room['id']))
+            for table in ('online_scores','answers','powerup_usage','rounds','match_players','match_events','matches'):
+                db.execute('DELETE FROM '+table)
+            db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('last_game_reset',json.dumps(dict(at=rt.clock(),cleared=cleared))))
+        for key,engine in rt.engines.items():
+            if key in states:engine.state=copy.deepcopy(states[key])
+            rt.publish(key)
+    return jsonify(ok=True,cleared=cleared,message='Bible Race question history and scores reset. Accounts and selfies kept.')
 
 
 @game.get('/sw.js')

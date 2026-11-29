@@ -309,6 +309,45 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(self.post(applicant,'join',code=e.room['code'],character='lion').status_code,400)
 
 
+    def test_reset_game_is_admin_only_and_requires_confirmation(self):
+        clients,key,e=self.room()
+        self.assertEqual(self.post(clients[0],'admin/reset-game',confirm='RESET').status_code,403)
+        with clients[0].session_transaction() as s:s['test_developer']=True
+        self.assertEqual(self.post(clients[0],'admin/reset-game',confirm='no').status_code,400)
+
+    def test_reset_game_refuses_an_active_race_without_changing_records(self):
+        clients,key,e=self.start()
+        with clients[0].session_transaction() as s:s['test_developer']=True
+        before=e.state.copy()
+        result=self.post(clients[0],'admin/reset-game',confirm='RESET')
+        self.assertEqual(result.status_code,409,result.json)
+        self.assertEqual(e.room['status'],'playing')
+        self.assertEqual(len(e.store.question_history()),1)
+
+    def test_reset_game_clears_history_and_scores_but_keeps_accounts_and_selfies(self):
+        clients,key,e=self.start();self.question(e)
+        self.answer(clients[0],e,e.match['round']['question']['correct_index']);e.end_match()
+        self.assertTrue(e.store.question_history())
+        self.assertTrue(clients[0].get(BASE+'scores').json['players'])
+        with clients[0].session_transaction() as s:s['test_developer']=True
+        result=self.post(clients[0],'admin/reset-game',confirm='RESET')
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(result.json['cleared']['scores'],2)
+        self.assertEqual(e.store.question_history(),{})
+        self.assertEqual(clients[0].get(BASE+'scores').json['players'],[])
+        self.assertEqual(e.room['status'],'lobby');self.assertIsNone(e.match)
+        self.assertTrue(all(p['level']==0 and not p['ready'] for p in e.room['players']))
+        e._commit('after_reset')
+        with self.rt.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM matches').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM online_accounts').fetchone()[0],2)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM questions').fetchone()[0],3382)
+        for c in clients:
+            response=c.get(c.account['photo']);self.assertEqual(response.status_code,200);response.close()
+        restored=self.new_app().extensions['bible_race']
+        self.assertIsNone(restored.engines[key].match)
+
+
 class ExistingAccountTests(unittest.TestCase):
     def setUp(self):
         import heavens_millionaire as hm
