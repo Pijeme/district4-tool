@@ -1,4 +1,4 @@
-/* One music player and effects context per page; every phone unlocks its own audio. */
+/* Native HTML audio for music; independent Web Audio for player-specific effects. */
 window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  'use strict';
  const defaults={master:1,music:.25,effects:.55,muted:false,ticking:true,reduced:false,vibration:false};
@@ -7,9 +7,11 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  for(const k of ['master','music','effects'])settings[k]=Math.max(0,Math.min(1,Number(settings[k])||0));
  const id=globalThis.crypto?.randomUUID?.()||String(Date.now())+Math.random();
  const ownerKey='bible-race-online-sound-owner';
- const music=new Audio();music.id='bible-race-music';music.preload='auto';music.hidden=true;
+ const music=new Audio();music.id='bible-race-music';music.preload='auto';music.hidden=true;music.setAttribute('playsinline','');
  document.body.append(music);
- let manifest,context,musicGain,activation=null,musicPending=null,mode='menu',current='',index=0,unlocked=false,gesture=false,ducked=0,ownsAudio=true;
+ let manifest,context,activation=null,musicPending=null,mode='menu',current='',index=0,unlocked=false,gesture=false,ducked=0,ownsAudio=true;
+ let raceClock=null,lastAttempt=-Infinity,musicError='',lastProbe=-Infinity;
+ const durations=[0,0,0],probes=new Map();
  const buffers=new Map(),files=new Map(),active=new Set(),seen=new Set(),recent=new Map(),played=[];
  const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('bible-race-online-sound'):null;
  const emitState=()=>document.dispatchEvent(new CustomEvent('bible-race-audio-state'));
@@ -19,52 +21,104 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  window.addEventListener('storage',e=>{if(e.key===ownerKey&&e.newValue!==id)relinquish()});
  function claim(){ownsAudio=true;try{localStorage.setItem(ownerKey,id)}catch{}channel?.postMessage({type:'claim',id})}
  function allowed(){return ownsAudio&&!document.hidden&&!settings.muted&&unlocked}
+ function musicAllowed(){return ownsAudio&&!document.hidden&&!settings.muted&&gesture&&settings.master>0&&settings.music>0}
  function mix(){
-  const volume=allowed()?settings.master*settings.music*(ducked?.3:1):0;
-  if(musicGain&&context){const at=context.currentTime;musicGain.gain.cancelScheduledValues(at);musicGain.gain.setTargetAtTime(volume,at,.07);music.volume=1}else music.volume=volume;
+  const volume=musicAllowed()?settings.master*settings.music*(ducked?.3:1):0;
+  // iOS may ignore HTMLMediaElement.volume; mute/pause still work and hardware volume remains available.
+  music.volume=volume;music.muted=volume===0;
   for(const item of active)item.gain.gain.value=allowed()?settings.master*settings.effects*item.volume/.55:0;
   document.body.classList.toggle('reduced-motion',settings.reduced);
  }
- function save(){try{localStorage.setItem('bible-race-online-audio',JSON.stringify(settings))}catch{}mix();if(settings.muted){music.pause();stopEffects()}else setMode(mode);emitState()}
+ function save(){try{localStorage.setItem('bible-race-online-audio',JSON.stringify(settings))}catch{}mix();if(settings.muted){music.pause();stopEffects()}else alignMusic(true);emitState()}
  function createContext(){
   if(context&&context.state!=='closed')return context;
   try{
    context=new(window.AudioContext||window.webkitAudioContext)();
-   musicGain=context.createGain();musicGain.connect(context.destination);
-   context.createMediaElementSource(music).connect(musicGain);
    context.onstatechange=()=>{unlocked=gesture&&context.state==='running';mix();emitState()};
-  }catch{context=null;musicGain=null}
+  }catch{context=null}
   return context;
  }
- function playMusic(){
-  if(!allowed()||!music.src)return;
-  if(musicPending||!music.paused)return;
-  const url=current;
-  const pending=music.play();
-  if(pending?.then){musicPending=pending;pending.catch(()=>{if(url===current)emitState()}).finally(()=>{if(musicPending===pending)musicPending=null})}
+ function playMusic(userGesture=false){
+  if(!musicAllowed()||!current){music.pause();return Promise.resolve(false)}
+  if(musicPending)return musicPending;
+  if(music.error&&userGesture){try{music.load()}catch{}}
+  if(!music.paused&&!music.ended&&!music.error)return Promise.resolve(true);
+  if(!userGesture&&performance.now()-lastAttempt<3000)return Promise.resolve(false);
+  lastAttempt=performance.now();
+  const url=current;let attempt;
+  try{attempt=music.play()}catch(e){musicError=e.name||'Music playback failed';emitState();return Promise.resolve(false)}
+  const pending=Promise.resolve(attempt).then(()=>{if(current===url){musicError='';emitState()}return current===url&&!music.paused}).catch(e=>{if(current===url){musicError=e.name||'Music playback failed';emitState()}return false}).finally(()=>{if(musicPending===pending)musicPending=null});
+  musicPending=pending;return pending;
  }
- function setMode(value){
+ function trackUrl(i){return manifest?.music?.['race_'+(i+1)]?.url}
+ function rememberDuration(i,value){if(Number.isFinite(value)&&value>0)durations[i]=value}
+ function probeDurations(){
+  if(!manifest||!gesture||document.hidden||!musicAllowed()||durations.every(Boolean)||performance.now()-lastProbe<15000)return;
+  lastProbe=performance.now();
+  for(let i=0;i<3;i++){
+   const url=trackUrl(i);if(!url||durations[i]||probes.has(i))continue;
+   const probe=new Audio();probe.preload='metadata';let timer;
+   const finish=()=>{rememberDuration(i,probe.duration);clearTimeout(timer);probes.delete(i);probe.onloadedmetadata=null;probe.onerror=null;try{probe.removeAttribute('src');probe.load()}catch{}};
+   probes.set(i,probe);probe.onloadedmetadata=finish;probe.onerror=finish;timer=setTimeout(finish,12000);probe.src=url;
+   try{probe.load()}catch{finish()}
+  }
+ }
+ function target(){
+  if(!raceClock)return null;
+  let elapsed;
+  try{elapsed=Math.max(0,raceClock.now()-raceClock.startedAt)}catch{return null}
+  if(!Number.isFinite(elapsed))return null;
+  if(durations.every(Boolean))elapsed%=durations.reduce((sum,d)=>sum+d,0);
+  for(let i=0;i<3;i++){
+   if(!durations[i])return i===0?{index:0,offset:elapsed}:null;
+   if(elapsed<durations[i])return {index:i,offset:elapsed};
+   elapsed-=durations[i];
+  }
+  return null;
+ }
+ function alignMusic(userGesture=false){
+  if(!manifest)return Promise.resolve(false);
+  const desired=mode==='race'?target():null;
+  if(desired)index=desired.index;
+  const url=mode==='race'?trackUrl(index):manifest.music?.menu?.url;
+  if(!url)return Promise.resolve(false);
+  if(current!==url){current=url;music.src=url;music.loop=mode==='menu';musicPending=null;lastAttempt=-Infinity;musicError=''}
+  if(mode==='race'&&musicAllowed()&&desired&&music.readyState>=1&&Number.isFinite(music.duration)&&desired.offset<music.duration&&Math.abs(music.currentTime-desired.offset)>1.5){
+   try{music.currentTime=desired.offset}catch{}
+  }
+  mix();
+  const started=playMusic(userGesture);
+  // Preload track metadata independently of gameplay; music play retains the gesture.
+  probeDurations();
+  return started;
+ }
+ function setMode(value,clock){
+  const changed=mode!==value||(value==='race'&&clock&&clock.id!==raceClock?.id);
+  if(changed)index=0;
   mode=value;
-  const name=mode==='race'?'race_'+(index+1):'menu';
-  const url=manifest?.music?.[name]?.url;
-  if(!url)return;
-  if(current!==url){current=url;music.src=url;music.loop=mode==='menu';musicPending=null}
-  mix();playMusic();
+  if(value!=='race')raceClock=null;else if(clock)raceClock=clock;
+  return alignMusic();
  }
- function unlock(){
-  gesture=true;claim();const ctx=createContext();
-  if(!ctx){unlocked=true;setMode(mode);return Promise.resolve(true)}
-  if(ctx.state==='running'){unlocked=true;setMode(mode);return Promise.resolve(true)}
-  // Resume is initiated synchronously from capture-phase touch/click/key events.
-  if(!activation){activation=ctx.resume().then(()=>{unlocked=ctx.state==='running';setMode(mode);emitState();return unlocked}).catch(()=>false).finally(()=>activation=null)}
-  // Prime the media element during the actual gesture for iPhone Safari.
-  unlocked=true;setMode(mode);
-  return activation;
+ function unlock(userGesture=true){
+  if(userGesture){gesture=true;claim()}
+  if(!gesture||!ownsAudio||document.hidden||settings.muted)return Promise.resolve(false);
+  const ctx=createContext();
+  if(ctx&&ctx.state!=='running'&&!activation){
+   try{activation=Promise.resolve(ctx.resume()).then(()=>{unlocked=ctx.state==='running';mix();emitState();return unlocked}).catch(()=>false).finally(()=>activation=null)}catch{unlocked=false}
+  }else if(ctx?.state==='running')unlocked=true;
+  // Start native music on the same tap, without waiting for Web Audio resume.
+  const musicStarted=alignMusic(userGesture);
+  return Promise.all([activation||Promise.resolve(unlocked),musicStarted]).then(()=>{emitState();return api.enabled});
  }
- music.addEventListener('ended',()=>{if(mode==='race'){index=(index+1)%3;setMode(mode)}});
+ music.addEventListener('loadedmetadata',()=>{if(mode==='race'&&current===trackUrl(index))rememberDuration(index,music.duration);alignMusic()});
+ music.addEventListener('ended',()=>{if(mode==='race'){index=(index+1)%3;alignMusic()}});
+ music.addEventListener('playing',emitState);
+ music.addEventListener('error',()=>{musicError='Media error '+(music.error?.code||'unknown');emitState()});
+ // Server clock alignment is local and independent of network/gameplay updates.
+ setInterval(()=>{if(mode==='race'&&musicAllowed())alignMusic()},1000);
  function file(url){if(!files.has(url)){const pending=fetch(url).then(r=>{if(!r.ok)throw Error('Missing audio');return r.arrayBuffer()});files.set(url,pending);pending.catch(()=>files.delete(url))}return files.get(url)}
  const ready=fetch('/static/bible_race/assets/audio/manifest.json').then(r=>{if(!r.ok)throw Error('Audio manifest unavailable');return r.json()}).then(value=>{
-  manifest=value;setMode(mode);
+  manifest=value;alignMusic();
   for(const name of ['button_click','character_selected','answer_selected','question_appear','timer_urgent','powerup_countdown']){const effect=manifest.effects[name];if(effect)file(effect.url).catch(()=>{})}
   return true;
  });
@@ -93,8 +147,8 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  // Activation precedes target handlers, including form submissions on the creator's phone.
  for(const event of ['pointerup','touchend','click'])document.addEventListener(event,()=>{unlock()},{capture:true,passive:true});
  document.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')unlock()},{capture:true});
- document.addEventListener('visibilitychange',()=>{if(document.hidden){music.pause();stopEffects()}else if(gesture)unlock();mix()});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){music.pause();stopEffects()}else if(gesture&&ownsAudio)unlock(false);mix()});
  window.addEventListener('pagehide',()=>{music.pause();stopEffects()});
- window.addEventListener('pageshow',()=>{if(gesture&&!document.hidden)unlock()});
- return{ready,unlock,play,setMode,settings,save,get enabled(){return allowed()&&(!context||context.state==='running')},get debug(){return{context:context?.state||'not-started',enabled:this.enabled,musicPlaying:!music.paused,activeEffects:active.size,musicPlayers:document.querySelectorAll('#bible-race-music').length,played:[...played]}}};
+ window.addEventListener('pageshow',()=>{if(gesture&&!document.hidden&&ownsAudio)unlock(false)});
+ const api={ready,unlock,play,setMode,settings,save,get enabled(){return (settings.music===0||!music.paused&&!music.error)&&(settings.effects===0||allowed()&&context?.state==='running')&&gesture&&ownsAudio&&!document.hidden&&!settings.muted},get debug(){return{context:context?.state||'not-started',enabled:this.enabled,musicPlaying:!music.paused,musicError,musicTrack:mode==='race'?'race_'+(index+1):'menu',musicPosition:music.currentTime,durations:[...durations],activeEffects:active.size,musicPlayers:document.querySelectorAll('#bible-race-music').length,played:[...played]}}};return api;
 })();
