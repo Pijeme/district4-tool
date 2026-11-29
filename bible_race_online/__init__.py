@@ -1,0 +1,570 @@
+"""Bible Race Online beta: isolated accounts, rooms, timers and phone sessions.
+
+The offline engine is vendored with relative imports; its scoring rules are
+unchanged. One threaded server process owns timers. SQLite persists each room
+and its relational results atomically in a separate game database.
+"""
+import hashlib
+import io
+import json
+import logging
+import secrets
+import sqlite3
+import threading
+import time
+import unicodedata
+from collections import defaultdict, deque
+from pathlib import Path
+
+from flask import Blueprint, abort, current_app, jsonify, make_response, render_template, request, send_file, session
+from flask_socketio import SocketIO
+from PIL import Image, ImageOps, UnidentifiedImageError
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from .config import ANIMALS, QUESTION_MODES
+from .engine import GameEngine, GameError, identifier
+from .questions import refresh_registered_bank
+from .store import Store
+
+game = Blueprint('bible_race', __name__, url_prefix='/bible-games/race')
+NS = '/bible-race'
+LOG = logging.getLogger(__name__)
+
+
+class RequestError(ValueError):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+class OnlineEngine(GameEngine):
+    def _create(self, data, pid):
+        super()._create(data, pid)
+        self.room.update(name=data['name'], owner=data['account_id'])
+
+    def _join(self, data, pid):
+        result = super()._join(data, pid)
+        self.player(result['player_id'])['account_id'] = data['account_id']
+        return result
+
+    def snapshot(self, pid=None, operator=False):
+        out = super().snapshot(pid, operator)
+        if self.room:
+            safe = out['room']
+            safe['name'] = self.room['name']
+            me = self.player(pid) if pid else None
+            owner = bool(me and me['account_id'] == self.room['owner'])
+            safe['is_owner'] = owner
+            if not owner:
+                safe.pop('code', None)
+            for p, view in zip(self.room['players'], safe['players']):
+                view['photo'] = '/bible-games/race/photo/' + p['account_id']
+                view['is_owner'] = p['account_id'] == self.room['owner']
+            if owner:
+                safe['invite_path'] = '/bible-games/race?room=' + self.room['code']
+        return out
+
+
+class Rooms:
+    def __init__(self, app, sio):
+        self.app, self.sio = app, sio
+        self.clock = app.config.get('BIBLE_RACE_CLOCK', time.time)
+        self.store = Store(app.config['BIBLE_RACE_DATABASE'])
+        refresh_registered_bank(self.store, Path(__file__).with_name('question bank.json'))
+        self.lock = threading.RLock()
+        self.engines, self.sockets, self.seen, self.owner_gone = {}, {}, {}, {}
+        self.limits = defaultdict(deque)
+        self.stop = threading.Event()
+        with self.store.connect() as db:
+            saved = db.execute('SELECT room_key,updated_at FROM online_states').fetchall()
+        for row in saved:
+            engine = OnlineEngine(Store(self.store.path, row['room_key'], initialize=False), self.clock)
+            if engine.room and engine.room['status'] in ('lobby', 'playing', 'finished'):
+                self.engines[row['room_key']] = engine
+                self.seen[row['room_key']] = row['updated_at']
+        if not app.testing:
+            self.thread = threading.Thread(target=self.loop, name='bible-race-timers', daemon=True)
+            self.thread.start()
+
+    def limit(self, key, maximum, seconds=60):
+        with self.lock:
+            now = time.monotonic()
+            if len(self.limits) > 10000:
+                self.limits = defaultdict(deque, {k:v for k,v in self.limits.items() if v and v[-1] > now-3600})
+            queue = self.limits[key]
+            while queue and queue[0] <= now-seconds:
+                queue.popleft()
+            if len(queue) >= maximum:
+                raise RequestError('Please wait a moment and try again.', 429)
+            queue.append(now)
+
+    def member(self, account, code=None):
+        for key, engine in self.engines.items():
+            if engine.room['status'] == 'cancelled' or code and engine.room['code'] != code:
+                continue
+            p = next((p for p in engine.room['players'] if p['account_id'] == account), None)
+            if p:
+                return key, engine, p
+        raise RequestError('You are not in that room.', 404)
+
+    def active(self, account):
+        for key, engine in self.engines.items():
+            if engine.room['status'] not in ('lobby', 'playing', 'finished'):
+                continue
+            if any(p['account_id'] == account for p in engine.room['players']):
+                return key, engine
+        return None
+
+    def touch(self, key, engine, p):
+        self.seen[key] = self.clock()
+        self.seen[(key,p['id'])] = self.clock()
+        if not p['connected']:
+            engine.connection(p['id'], True)
+
+    def publish(self, key):
+        engine = self.engines.get(key)
+        for sid, peer in list(self.sockets.items()):
+            if peer['key'] == key and engine:
+                if not any(p['id']==peer['pid'] for p in engine.room['players']):
+                    self.sio.emit('removed',{},to=sid,namespace=NS)
+                    self.sio.server.disconnect(sid,namespace=NS)
+                    continue
+                self.sio.emit('state', engine.snapshot(peer['pid']), to=sid, namespace=NS)
+
+    def advance(self):
+        with self.lock:
+            now = self.clock()
+            for key, engine in list(self.engines.items()):
+                before = engine.state['version']
+                for p in engine.room['players']:
+                    if p['connected'] and now-self.seen.get((key,p['id']),0) > 35:
+                        engine.connection(p['id'], False)
+                owner = next((p for p in engine.room['players'] if p['account_id'] == engine.room['owner']), None)
+                if not owner or not owner['connected']:
+                    since = self.owner_gone.setdefault(key, now)
+                    connected = [p for p in engine.room['players'] if p['connected']]
+                    if connected and now-since >= 30:
+                        engine._transaction('owner_succeeded', lambda: engine.room.update(owner=connected[0]['account_id']))
+                        self.owner_gone.pop(key,None)
+                else:
+                    self.owner_gone.pop(key,None)
+                engine.tick()
+                if engine.room['status'] != 'playing' and now-self.seen.get(key,now) > 3600:
+                    engine.act('cancel_room')
+                    self.engines.pop(key)
+                if engine.state['version'] != before:
+                    self.publish(key)
+
+    def loop(self):
+        while not self.stop.wait(.2):
+            try:
+                self.advance()
+            except Exception:
+                LOG.exception('Bible Race timer failed; retrying on next tick')
+
+
+def runtime():
+    return current_app.extensions['bible_race']
+
+
+def text(value, minimum, maximum, label):
+    value = ' '.join(unicodedata.normalize('NFKC', str(value or '')).split())
+    if not minimum <= len(value) <= maximum or any(unicodedata.category(c).startswith('C') for c in value):
+        raise RequestError(f'{label} must have {minimum}–{maximum} characters.')
+    return value
+
+
+def payload():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise RequestError('Send a valid request.')
+    return data
+
+
+def account(required=True):
+    ident = session.get('race_account')
+    row = None
+    if ident:
+        with runtime().store.connect() as db:
+            row = db.execute('SELECT * FROM online_accounts WHERE id=?', (ident,)).fetchone()
+        if row and row['auth_version'] != session.get('race_auth_version'):
+            row = None
+    if required and row is None:
+        raise RequestError('Please sign in to Bible Race.', 401)
+    return row
+
+
+def public_account(row):
+    return dict(id=row['id'],name=row['name'],photo='/bible-games/race/photo/'+row['id']) if row else None
+
+
+def sign_in(row):
+    session['race_account'] = row['id']
+    session['race_auth_version'] = row['auth_version']
+    session['race_csrf'] = secrets.token_urlsafe(32)
+
+
+def csrf():
+    if not secrets.compare_digest(str(request.headers.get('X-CSRF-Token','')),session.get('race_csrf','-')):
+        raise RequestError('Refresh this page and try again.', 403)
+
+
+def developer():
+    callback = current_app.extensions['bible_race_admin']
+    if not callback():
+        raise RequestError('Developer access required.', 403)
+
+
+@game.errorhandler(RequestError)
+@game.errorhandler(GameError)
+def error(exc):
+    return jsonify(ok=False,error=str(exc)), getattr(exc,'status',400)
+
+
+@game.before_request
+def protect():
+    if request.method == 'POST':
+        csrf()
+        runtime().limit(('write',request.remote_addr),120)
+
+
+@game.after_request
+def headers(response):
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'same-origin'
+    if request.path.endswith('/sw.js'):
+        response.headers['Cache-Control'] = 'no-cache'
+    elif '/photo/' not in request.path:
+        response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@game.get('')
+@game.get('/')
+def page():
+    return render_template('bible_race.html')
+
+
+@game.get('/api/bootstrap')
+def bootstrap():
+    session.setdefault('race_csrf',secrets.token_urlsafe(32))
+    row = account(False)
+    state = None
+    rt = runtime()
+    if row:
+        with rt.lock:
+            found = rt.active(row['id'])
+            if found:
+                key, engine = found
+                p = next(p for p in engine.room['players'] if p['account_id']==row['id'])
+                rt.touch(key,engine,p)
+                state = engine.snapshot(p['id'])
+    return jsonify(ok=True,csrf=session['race_csrf'],account=public_account(row),state=state,
+                   characters=ANIMALS,modes=list(QUESTION_MODES),developer=bool(current_app.extensions['bible_race_admin']()))
+
+
+@game.post('/api/register')
+def register():
+    rt = runtime()
+    rt.limit(('register',request.remote_addr),6,3600)
+    name = text(request.form.get('name'),1,20,'Name')
+    password = str(request.form.get('password',''))
+    if not 3 <= len(password) <= 128:
+        raise RequestError('Use a password with 3–128 characters.')
+    if request.form.get('consent') != 'true':
+        raise RequestError('Confirm that your selfie may appear on the game scoreboard.')
+    upload = request.files.get('photo')
+    if not upload:
+        raise RequestError('Take or select your selfie to continue.')
+    raw = upload.stream.read(6*1024*1024+1)
+    if len(raw)>6*1024*1024:
+        raise RequestError('Choose a selfie smaller than 6 MB.')
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.width*image.height>16000000:
+                raise ValueError('Image too large')
+            portrait = ImageOps.fit(ImageOps.exif_transpose(image).convert('RGB'),(320,320))
+    except (ValueError,OSError,UnidentifiedImageError,Image.DecompressionBombError):
+        raise RequestError('Choose a valid JPEG, PNG or WebP selfie.') from None
+    ident, recovery = identifier(), secrets.token_hex(6).upper()
+    target = Path(current_app.config['BIBLE_RACE_PHOTOS'])/(ident+'.webp')
+    target.parent.mkdir(parents=True,exist_ok=True)
+    portrait.save(target,'WEBP',quality=85)
+    try:
+        with rt.store.connect() as db:
+            if db.execute('SELECT 1 FROM online_accounts WHERE name_key=?',(name.casefold(),)).fetchone():
+                raise RequestError('That name is taken. Choose another name.')
+            db.execute('INSERT INTO online_accounts VALUES(?,?,?,?,?,1,?)',
+                       (ident,name,name.casefold(),generate_password_hash(password),generate_password_hash(recovery),rt.clock()))
+            row = db.execute('SELECT * FROM online_accounts WHERE id=?',(ident,)).fetchone()
+    except sqlite3.IntegrityError:
+        target.unlink(missing_ok=True)
+        raise RequestError('That name is taken. Choose another name.') from None
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    sign_in(row)
+    return jsonify(ok=True,account=public_account(row),recovery_code=recovery,csrf=session['race_csrf'])
+
+
+@game.post('/api/login')
+def login():
+    data, rt = payload(), runtime()
+    rt.limit(('login',request.remote_addr),12,300)
+    name = text(data.get('name'),1,20,'Name').casefold()
+    with rt.store.connect() as db:
+        row = db.execute('SELECT * FROM online_accounts WHERE name_key=?',(name,)).fetchone()
+    if not row or not check_password_hash(row['password_hash'],str(data.get('password',''))[:129]):
+        raise RequestError('Name or password is incorrect.',401)
+    sign_in(row)
+    return jsonify(ok=True,account=public_account(row),csrf=session['race_csrf'])
+
+
+@game.post('/api/recover')
+def recover():
+    data, rt = payload(), runtime()
+    rt.limit(('recover',request.remote_addr),8,900)
+    name = text(data.get('name'),1,20,'Name').casefold()
+    password = str(data.get('password',''))
+    if not 3 <= len(password) <= 128:
+        raise RequestError('Use a password with 3–128 characters.')
+    with rt.lock, rt.store.connect() as db:
+        row = db.execute('SELECT * FROM online_accounts WHERE name_key=?',(name,)).fetchone()
+        if not row or not check_password_hash(row['recovery_hash'],str(data.get('recovery_code','')).strip().upper()[:40]):
+            raise RequestError('Name or recovery code is incorrect.',401)
+        code = secrets.token_hex(6).upper()
+        db.execute('UPDATE online_accounts SET password_hash=?,recovery_hash=?,auth_version=auth_version+1 WHERE id=?',
+                   (generate_password_hash(password),generate_password_hash(code),row['id']))
+        updated = db.execute('SELECT * FROM online_accounts WHERE id=?',(row['id'],)).fetchone()
+    rt.revoke(row['id'])
+    sign_in(updated)
+    return jsonify(ok=True,account=public_account(updated),recovery_code=code,csrf=session['race_csrf'])
+
+
+@game.post('/api/logout')
+def logout():
+    row = account(False)
+    if row:
+        runtime().revoke(row['id'])
+    for key in ('race_account','race_auth_version','race_csrf'):
+        session.pop(key,None)
+    return jsonify(ok=True)
+
+
+@game.get('/photo/<ident>')
+def photo(ident):
+    if not account(False):
+        developer()
+    if len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):
+        abort(404)
+    path = Path(current_app.config['BIBLE_RACE_PHOTOS'])/(ident+'.webp')
+    if not path.is_file():
+        abort(404)
+    response = send_file(path,mimetype='image/webp',conditional=True,max_age=3600)
+    response.headers['Cache-Control'] = 'private, max-age=3600'
+    return response
+
+
+@game.get('/api/room-preview/<code>')
+def preview(code):
+    account()
+    rt = runtime()
+    rt.limit(('preview',request.remote_addr),60)
+    with rt.lock:
+        engine = next((e for e in rt.engines.values() if e.room['code']==code.upper() and e.room['status']=='lobby'),None)
+        if not engine:
+            raise RequestError('That waiting room is unavailable.',404)
+        return jsonify(ok=True,name=engine.room['name'],taken=[p['character'] for p in engine.room['players']])
+
+
+@game.post('/api/create')
+@game.post('/api/join')
+def enter():
+    row, data, rt = account(), payload(), runtime()
+    rt.limit(('enter',row['id']),12,300)
+    with rt.lock:
+        if rt.active(row['id']):
+            raise RequestError('Return to your current room or leave it before joining another.')
+        character = data.get('character')
+        if character not in ANIMALS:
+            raise RequestError('Choose your animal.')
+        nickname = text(data.get('nickname') or row['name'],1,20,'Racer name')
+        if request.path.endswith('/create'):
+            if len(rt.engines)>=current_app.config.get('BIBLE_RACE_MAX_ROOMS',64):
+                raise RequestError('All beta rooms are busy. Try again shortly.',503)
+            key = identifier()
+            engine = OnlineEngine(Store(rt.store.path,key,initialize=False),rt.clock)
+            engine.act('create_room',dict(name=text(data.get('name'),1,40,'Room name'),account_id=row['id']))
+            existing = {e.room['code'] for e in rt.engines.values()}
+            while engine.room['code'] in existing:
+                engine.act('cancel_room')
+                engine.act('create_room',dict(name=data['name'],account_id=row['id']))
+            rt.engines[key] = engine
+        else:
+            code = str(data.get('code','')).strip().upper()
+            found = next(((k,e) for k,e in rt.engines.items() if e.room['code']==code and e.room['status']=='lobby'),None)
+            if not found:
+                raise RequestError('That waiting room is unavailable.',404)
+            key, engine = found
+        joined = engine.act('join_room',dict(room_code=engine.room['code'],nickname=nickname,character=character,account_id=row['id']))
+        p = engine.player(joined['player_id'])
+        rt.touch(key,engine,p)
+        rt.publish(key)
+        return jsonify(ok=True,state=engine.snapshot(p['id']))
+
+
+@game.get('/api/state')
+def state():
+    row, rt = account(), runtime()
+    with rt.lock:
+        key, engine, p = rt.member(row['id'])
+        rt.touch(key,engine,p)
+        engine.tick()
+        return jsonify(ok=True,state=engine.snapshot(p['id']))
+
+
+@game.post('/api/action')
+def action():
+    row, data, rt = account(), payload(), runtime()
+    with rt.lock:
+        key, engine, p = rt.member(row['id'])
+        rt.touch(key,engine,p)
+        engine.tick()
+        name = data.get('action')
+        allowed = {'player_ready','lobby_message','powerup_selected','submit_answer',
+                   'start_match','set_question_mode','return_lobby','play_again','end_match','leave'}
+        if name not in allowed:
+            raise RequestError('That action is unavailable.')
+        if name in {'start_match','set_question_mode','return_lobby','play_again','end_match'} and engine.room['owner']!=row['id']:
+            raise RequestError('Only the room creator can do that.',403)
+        if name in {'start_match','play_again'} and (not p['ready'] or not p['connected']):
+            raise RequestError('Mark yourself ready before starting the race.')
+        if name=='leave':
+            if engine.room['status']=='playing':
+                engine.connection(p['id'],False)
+                rt.seen[(key,p['id'])] = 0
+                rt.revoke(row['id'])
+                return jsonify(ok=True,state=None,notice='The race continues. Your racer is reserved until the match ends.')
+            def leave():
+                engine.room['players'].remove(p)
+                if engine.room['players']:
+                    if engine.room['owner']==row['id']:
+                        engine.room['owner']=engine.room['players'][0]['account_id']
+                else:
+                    engine.room['status']='cancelled'
+            engine._transaction('player_left',leave)
+            rt.revoke(row['id'])
+            rt.publish(key)
+            return jsonify(ok=True,state=None)
+        if name=='end_match':
+            engine.end_match()
+        else:
+            engine.act(name,data,p['id'])
+        rt.publish(key)
+        return jsonify(ok=True,state=engine.snapshot(p['id']))
+
+
+@game.get('/api/scores')
+def scores():
+    row = account()
+    with runtime().store.connect() as db:
+        board = db.execute('''SELECT a.id,a.name,COUNT(s.match_id) AS games,COALESCE(SUM(s.won),0) AS wins,
+            COALESCE(MAX(s.level),0) AS best_level,COALESCE(SUM(s.correct),0) AS correct
+            FROM online_scores s JOIN online_accounts a ON a.id=s.account_id
+            GROUP BY a.id ORDER BY wins DESC,best_level DESC,correct DESC,a.name LIMIT 100''').fetchall()
+        history = db.execute('SELECT * FROM online_scores WHERE account_id=? ORDER BY finished_at DESC LIMIT 30',(row['id'],)).fetchall()
+    return jsonify(ok=True,players=[dict(p,photo='/bible-games/race/photo/'+p['id']) for p in board],history=[dict(h) for h in history])
+
+
+@game.get('/api/admin')
+def admin():
+    developer()
+    with runtime().store.connect() as db:
+        rows = db.execute('SELECT id,name,created_at FROM online_accounts ORDER BY created_at DESC').fetchall()
+    return jsonify(ok=True,accounts=[dict(row) for row in rows])
+
+
+@game.post('/api/admin/reset')
+def admin_reset():
+    developer()
+    ident, rt = str(payload().get('id','')), runtime()
+    password, code = secrets.token_urlsafe(6), secrets.token_hex(6).upper()
+    with rt.store.connect() as db:
+        if not db.execute('SELECT 1 FROM online_accounts WHERE id=?',(ident,)).fetchone():
+            raise RequestError('Account not found.',404)
+        db.execute('UPDATE online_accounts SET password_hash=?,recovery_hash=?,auth_version=auth_version+1 WHERE id=?',
+                   (generate_password_hash(password),generate_password_hash(code),ident))
+    rt.revoke(ident)
+    return jsonify(ok=True,temporary_password=password,recovery_code=code)
+
+
+@game.get('/sw.js')
+def service_worker():
+    response = make_response(current_app.send_static_file('bible_race/sw.js'))
+    response.headers['Service-Worker-Allowed'] = '/bible-games/race'
+    return response
+
+
+def register_bible_race(app, admin_check=lambda: False):
+    import os
+    base = Path(os.environ.get('DATA_DIR') or app.root_path)
+    app.config.setdefault('BIBLE_RACE_DATABASE',str(base/'bible_race_online.db'))
+    app.config.setdefault('BIBLE_RACE_PHOTOS',str(base/'bible_race_photos'))
+    app.extensions['bible_race_admin'] = admin_check
+    sio = SocketIO(app,async_mode='threading',manage_session=False,path='bible-race-socket',
+                   max_http_buffer_size=16384,ping_interval=10,ping_timeout=20,logger=False,engineio_logger=False)
+    rt = Rooms(app,sio)
+    app.extensions['bible_race'] = rt
+    app.extensions['bible_race_socketio'] = sio
+    app.register_blueprint(game)
+
+    def revoke(ident):
+        with rt.lock:
+            for sid, peer in list(rt.sockets.items()):
+                if peer['account']==ident:
+                    rt.sockets.pop(sid,None)
+                    sio.server.disconnect(sid,namespace=NS)
+    rt.revoke = revoke
+
+    @sio.on('connect',namespace=NS)
+    def connect(auth):
+        try:
+            row = account()
+            if not isinstance(auth,dict) or not secrets.compare_digest(str(auth.get('csrf','')),session.get('race_csrf','-')):
+                return False
+            rt.limit(('socket',row['id']),30)
+            with rt.lock:
+                key,engine,p = rt.member(row['id'])
+                rt.sockets[request.sid] = dict(key=key,pid=p['id'],account=row['id'],version=row['auth_version'])
+                rt.touch(key,engine,p)
+                sio.emit('state',engine.snapshot(p['id']),to=request.sid,namespace=NS)
+        except RequestError:
+            return False
+
+    @sio.on('heartbeat',namespace=NS)
+    def heartbeat():
+        with rt.lock:
+            peer = rt.sockets.get(request.sid)
+            if not peer:
+                return dict(ok=False)
+            with rt.store.connect() as db:
+                row = db.execute('SELECT auth_version FROM online_accounts WHERE id=?',(peer['account'],)).fetchone()
+            if not row or row['auth_version']!=peer['version']:
+                sio.server.disconnect(request.sid,namespace=NS)
+                return dict(ok=False)
+            engine = rt.engines.get(peer['key'])
+            if not engine or not any(p['id']==peer['pid'] for p in engine.room['players']):
+                return dict(ok=False)
+            rt.touch(peer['key'],engine,engine.player(peer['pid']))
+            return dict(ok=True,server_time=rt.clock())
+
+    @sio.on('disconnect',namespace=NS)
+    def disconnect(reason=None):
+        with rt.lock:
+            peer = rt.sockets.pop(request.sid,None)
+            if peer and not any(p['key']==peer['key'] and p['pid']==peer['pid'] for p in rt.sockets.values()):
+                engine = rt.engines.get(peer['key'])
+                if engine and any(p['id']==peer['pid'] for p in engine.room['players']):
+                    engine.connection(peer['pid'],False)
+                    rt.publish(peer['key'])
+    return sio

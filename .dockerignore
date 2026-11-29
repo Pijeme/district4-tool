@@ -55,3 +55,6 @@ bible_study*.db*
 deployment/*.zip
 .cache_optimization_work/
 .visual_upgrade/
+
+bible_race_photos/
+.qa/

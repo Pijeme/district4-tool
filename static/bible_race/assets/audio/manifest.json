@@ -1,0 +1,522 @@
+{
+  "version": 1,
+  "music_volume": 0.25,
+  "effects": {
+    "splash_intro": {
+      "url": "/static/bible_race/assets/audio/sfx/menu/splash_intro.mp3?v=560a4cb66a3c",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Orchestra 1",
+      "provider": "NEO Sounds"
+    },
+    "loading_complete": {
+      "url": "/static/bible_race/assets/audio/sfx/menu/loading_complete.mp3?v=6ab808090c0a",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Piano 1",
+      "provider": "NEO Sounds"
+    },
+    "button_hover": {
+      "url": "/static/bible_race/assets/audio/sfx/menu/button_hover.mp3?v=f39d45ed395c",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 1,
+      "source": "CD Player Opens and Closes",
+      "provider": "SFXSource"
+    },
+    "button_click": {
+      "url": "/static/bible_race/assets/audio/sfx/menu/button_click.mp3?v=5381e24b4b45",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Video Tape Load",
+      "provider": "freesfx.co.uk"
+    },
+    "menu_open": {
+      "url": "/static/bible_race/assets/audio/sfx/menu/menu_open.mp3?v=1c6e7560a0db",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Sci-Fi Whoosh 3",
+      "provider": "freesfx.co.uk"
+    },
+    "menu_close": {
+      "url": "/static/bible_race/assets/audio/sfx/menu/menu_close.mp3?v=a62f0263cb0d",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Sci-Fi Whoosh 2",
+      "provider": "freesfx.co.uk"
+    },
+    "screen_transition": {
+      "url": "/static/bible_race/assets/audio/sfx/menu/screen_transition.mp3?v=aa5c4353026c",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Sci-Fi Whoosh 3",
+      "provider": "freesfx.co.uk"
+    },
+    "player_joined": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/player_joined.mp3?v=90b2d65fa39a",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Piano 1",
+      "provider": "NEO Sounds"
+    },
+    "player_left": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/player_left.mp3?v=95d8ceba0b34",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Simple 3",
+      "provider": "NEO Sounds"
+    },
+    "character_selected": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/character_selected.mp3?v=ec1bb750cc70",
+      "audience": "mobile",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Piano 2",
+      "provider": "NEO Sounds"
+    },
+    "player_ready": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/player_ready.mp3?v=f4728531d0cf",
+      "audience": "mobile",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Synth 2",
+      "provider": "NEO Sounds"
+    },
+    "all_players_ready": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/all_players_ready.mp3?v=b910ebad5b35",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Brass Ensemble",
+      "provider": "NEO Sounds"
+    },
+    "chat_message": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/chat_message.mp3?v=28211c364973",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Clicks and Pops",
+      "provider": "sound-effects-library.com"
+    },
+    "game_start": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/game_start.mp3?v=726ebba55ceb",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Orchestra 2",
+      "provider": "NEO Sounds"
+    },
+    "start_countdown": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/start_countdown.mp3?v=17554897a3c7",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Clock Tick 2",
+      "provider": "freesfx.co.uk"
+    },
+    "race_go": {
+      "url": "/static/bible_race/assets/audio/sfx/lobby/race_go.mp3?v=7f3ad302d802",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Referee Whistle 2",
+      "provider": "SFXSource"
+    },
+    "question_appear": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/question_appear.mp3?v=177189ac481f",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Piano 1",
+      "provider": "NEO Sounds"
+    },
+    "answer_selected": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/answer_selected.mp3?v=f3558cd86782",
+      "audience": "mobile",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Simple 2",
+      "provider": "NEO Sounds"
+    },
+    "correct_answer": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/correct_answer.mp3?v=95cf0b812039",
+      "audience": "mobile",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Orchestra 2",
+      "provider": "NEO Sounds"
+    },
+    "wrong_answer": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/wrong_answer.mp3?v=85cbb40fb7a7",
+      "audience": "mobile",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Simple 3",
+      "provider": "NEO Sounds"
+    },
+    "answer_reveal": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/answer_reveal.mp3?v=55af81f1331d",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Brass Ensemble",
+      "provider": "NEO Sounds"
+    },
+    "timer_tick": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/timer_tick.mp3?v=16c298456805",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 1,
+      "source": "Clock Ticking",
+      "provider": "sound-effects-library.com"
+    },
+    "timer_urgent": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/timer_urgent.mp3?v=be7ef56cc4d5",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 1,
+      "source": "Clock Ticking",
+      "provider": "sound-effects-library.com"
+    },
+    "time_up": {
+      "url": "/static/bible_race/assets/audio/sfx/questions/time_up.mp3?v=4a1cbbdf8a02",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Referee Whistle Short",
+      "provider": "SFXSource"
+    },
+    "character_turn": {
+      "url": "/static/bible_race/assets/audio/sfx/movement/character_turn.mp3?v=76c943c724cc",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Arrow Fly By",
+      "provider": "SFXSource"
+    },
+    "move_forward": {
+      "url": "/static/bible_race/assets/audio/sfx/movement/move_forward.mp3?v=242354047335",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Horse Galloping By",
+      "provider": "SFXSource"
+    },
+    "move_backward": {
+      "url": "/static/bible_race/assets/audio/sfx/movement/move_backward.mp3?v=b5e315288a46",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Car Skid",
+      "provider": "freesfx.co.uk"
+    },
+    "character_land": {
+      "url": "/static/bible_race/assets/audio/sfx/movement/character_land.mp3?v=b862537c6082",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Splat",
+      "provider": "sound-effects-library.com"
+    },
+    "celebration_jump": {
+      "url": "/static/bible_race/assets/audio/sfx/movement/celebration_jump.mp3?v=c133a93bf553",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Boing",
+      "provider": "sound-effects-library.com"
+    },
+    "freeze_launch": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/freeze/freeze_launch.mp3?v=f0615cd3218d",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Noise FX 4",
+      "provider": "NEO Sounds"
+    },
+    "freeze_impact": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/freeze/freeze_impact.mp3?v=8deaf1039e17",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Glass Clink 2",
+      "provider": "SFXSource"
+    },
+    "freeze_forming": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/freeze/freeze_forming.mp3?v=875b4f02cb22",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Ice Shaker Slow then Fast",
+      "provider": "SFXSource"
+    },
+    "freeze_release": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/freeze/freeze_release.mp3?v=be357e930891",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Small Glass Breaks",
+      "provider": "SFXSource"
+    },
+    "backward_launch": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/backward/backward_launch.mp3?v=a62f0263cb0d",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Sci-Fi Whoosh 2",
+      "provider": "freesfx.co.uk"
+    },
+    "backward_impact": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/backward/backward_impact.mp3?v=6c4d1f519dda",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Cartoon Punch",
+      "provider": "freesfx.co.uk"
+    },
+    "backward_slide": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/backward/backward_slide.mp3?v=b5e315288a46",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Car Skid",
+      "provider": "freesfx.co.uk"
+    },
+    "shield_activate": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/shield/shield_activate.mp3?v=42a0dc471d39",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Ambient",
+      "provider": "NEO Sounds"
+    },
+    "shield_block": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/shield/shield_block.mp3?v=2df7febdc51f",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Metal Ping",
+      "provider": "freesfx.co.uk"
+    },
+    "shield_expire": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/shield/shield_expire.mp3?v=5e2ff22ca4ec",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Simple 2",
+      "provider": "NEO Sounds"
+    },
+    "powerup_window_open": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/powerup_window_open.mp3?v=177189ac481f",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Piano 1",
+      "provider": "NEO Sounds"
+    },
+    "powerup_selected": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/powerup_selected.mp3?v=df13ceab1d20",
+      "audience": "mobile",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Synth 2",
+      "provider": "NEO Sounds"
+    },
+    "powerup_countdown": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/powerup_countdown.mp3?v=e579fe18baa8",
+      "audience": "both",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Clock Tick 2",
+      "provider": "freesfx.co.uk"
+    },
+    "powerup_window_closed": {
+      "url": "/static/bible_race/assets/audio/sfx/powerups/powerup_window_closed.mp3?v=2df7febdc51f",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Metal Ping",
+      "provider": "freesfx.co.uk"
+    },
+    "enter_pastures": {
+      "url": "/static/bible_race/assets/audio/sfx/environments/enter_pastures.mp3?v=24cca05dbaac",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Birds Chirping",
+      "provider": "SFXSource"
+    },
+    "enter_wilderness": {
+      "url": "/static/bible_race/assets/audio/sfx/environments/enter_wilderness.mp3?v=2d2977a0dd36",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Cold Wind",
+      "provider": "freesfx.co.uk"
+    },
+    "enter_mountains": {
+      "url": "/static/bible_race/assets/audio/sfx/environments/enter_mountains.mp3?v=726ebba55ceb",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Orchestra 2",
+      "provider": "NEO Sounds"
+    },
+    "enter_destination": {
+      "url": "/static/bible_race/assets/audio/sfx/environments/enter_destination.mp3?v=7607fbd306d4",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Brass Ensemble",
+      "provider": "NEO Sounds"
+    },
+    "zone_open": {
+      "url": "/static/bible_race/assets/audio/sfx/environments/zone_open.mp3?v=9631bb5b2b58",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Music FX Ambient",
+      "provider": "NEO Sounds"
+    },
+    "zone_close": {
+      "url": "/static/bible_race/assets/audio/sfx/environments/zone_close.mp3?v=1c6e7560a0db",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 2,
+      "source": "Sci-Fi Whoosh 3",
+      "provider": "freesfx.co.uk"
+    },
+    "comic_panel_appear": {
+      "url": "/static/bible_race/assets/audio/sfx/comic/comic_panel_appear.mp3?v=23e4e124f63a",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Boing",
+      "provider": "sound-effects-library.com"
+    },
+    "correct_celebration": {
+      "url": "/static/bible_race/assets/audio/sfx/comic/correct_celebration.mp3?v=c28f26a1e17a",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Brass Ensemble",
+      "provider": "NEO Sounds"
+    },
+    "wrong_celebration": {
+      "url": "/static/bible_race/assets/audio/sfx/comic/wrong_celebration.mp3?v=2bcd5bc56b3c",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Aww Group 1",
+      "provider": "freesfx.co.uk"
+    },
+    "comic_answer_reveal": {
+      "url": "/static/bible_race/assets/audio/sfx/comic/comic_answer_reveal.mp3?v=95cf0b812039",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Orchestra 2",
+      "provider": "NEO Sounds"
+    },
+    "comic_panel_transition": {
+      "url": "/static/bible_race/assets/audio/sfx/comic/comic_panel_transition.mp3?v=f6e853f9f5e8",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Arrow Fly By",
+      "provider": "SFXSource"
+    },
+    "final_level": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/final_level.mp3?v=21db6ffddb7f",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Orchestra 1",
+      "provider": "NEO Sounds"
+    },
+    "finish_line": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/finish_line.mp3?v=55af81f1331d",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Brass Ensemble",
+      "provider": "NEO Sounds"
+    },
+    "victory": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/victory.mp3?v=7607fbd306d4",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Brass Ensemble",
+      "provider": "NEO Sounds"
+    },
+    "defeat": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/defeat.mp3?v=2ad116fc09aa",
+      "audience": "mobile",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Simple 3",
+      "provider": "NEO Sounds"
+    },
+    "crowd_cheering": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/crowd_cheering.mp3?v=f480311dd6f5",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Crowd Cheering",
+      "provider": "sound-effects-library.com"
+    },
+    "confetti": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/confetti.mp3?v=1a8029587d86",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Ballon Pop",
+      "provider": "SFXSource"
+    },
+    "ranking_reveal": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/ranking_reveal.mp3?v=a356bb7d869b",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Piano 2",
+      "provider": "NEO Sounds"
+    },
+    "trophy_appear": {
+      "url": "/static/bible_race/assets/audio/sfx/victory/trophy_appear.mp3?v=6ab808090c0a",
+      "audience": "host",
+      "volume": 0.55,
+      "priority": 3,
+      "source": "Music FX Piano 1",
+      "provider": "NEO Sounds"
+    }
+  },
+  "music": {
+    "menu": {
+      "url": "/static/bible_race/assets/audio/music/menu.mp3?v=3b2b4a1e0864",
+      "source": "Menu Music.mp3"
+    },
+    "race_1": {
+      "url": "/static/bible_race/assets/audio/music/race_1.mp3?v=64e885bc15f7",
+      "source": "BG Music 1.mp3"
+    },
+    "race_2": {
+      "url": "/static/bible_race/assets/audio/music/race_2.mp3?v=5e4afb693929",
+      "source": "BG Music 2.mp3"
+    },
+    "race_3": {
+      "url": "/static/bible_race/assets/audio/music/race_3.mp3?v=971c2ebdf637",
+      "source": "BG Music 3.mp3"
+    }
+  },
+  "excluded": "Animal reactions and character sad/surprised sounds",
+  "distribution": "Rights handled by project owner, per instruction"
+}

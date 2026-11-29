@@ -2934,7 +2934,7 @@ def website_activity_context():
 @app.after_request
 def collect_website_activity(response):
     if (response.direct_passthrough or request.path.startswith("/ai/")
-            or request.path == '/bible-games' or request.path.startswith(('/bible-games/', '/static/heavens_millionaire/'))
+            or request.path == '/bible-games' or request.path.startswith(('/bible-games/', '/static/heavens_millionaire/', '/static/bible_race/'))
             or request.endpoint in {'healthz','event_progress','event_thumbnail','event_opening_status'} or request.blueprint == 'bible_mobile'):
         return response
     actor = website_actor()
@@ -3280,7 +3280,7 @@ def restrict_member_staff_tools():
 def before_request():
     if request.endpoint == "healthz":
         return
-    if request.path == '/bible-games' or request.path.startswith(('/bible-games/', '/static/heavens_millionaire/')):
+    if request.path == '/bible-games' or request.path.startswith(('/bible-games/', '/static/heavens_millionaire/', '/static/bible_race/')):
         # Game requests use their own database and read the local directory only.
         return
     if request.path == '/event-registration/api/offline/v1' or request.path.startswith('/event-registration/api/offline/v1/'):
@@ -3593,6 +3593,11 @@ def do_tool():
 
 @app.get('/bible-games')
 def bible_games():
+    return render_template('bible_games_menu.html')
+
+
+@app.get('/bible-games/millionaire')
+def heavens_millionaire_page():
     from heavens_millionaire import game_page
     return game_page()
 
@@ -9331,6 +9336,9 @@ register_registration_sync(
 from heavens_millionaire import register_heavens_millionaire
 register_heavens_millionaire(app, get_db)
 
+from bible_race_online import register_bible_race
+bible_race_socketio = register_bible_race(app, admin_check=website_owner)
+
 with app.app_context():
     init_db()
     event_tables()
@@ -9339,4 +9347,4 @@ if __name__ == "__main__":
     print("Database initialized")
     print("Timezone:", PH_TZ)
 
-    app.run(debug=True)
+    bible_race_socketio.run(app, debug=True)
