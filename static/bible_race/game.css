@@ -316,7 +316,7 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
  #round-reveal .round-answer-panel{padding-top:5px;padding-bottom:5px}
 }
 
-/* Original offline splash art, preserved without stretching or cropping. */
+/* Original offline splash artwork; hide its baked-in progress strip on the web. */
 .race-startup .app-bar{display:none}
 .race-startup #app{min-height:100svh;background:#06273d}
 .race-splash{width:100%;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(8px,2vh,22px);padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:radial-gradient(ellipse at top,#217db0 0%,#0b4264 44%,#06273d 100%);color:#fff;text-align:center}
@@ -337,3 +337,10 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 .race-app .race-loading #load-retry{color:#e4f5ff}
 @media(orientation:landscape) and (min-width:720px){.race-splash{flex-direction:row;gap:24px}.race-splash-art{width:52%;max-height:85svh}.race-splash-content{width:44%;max-width:560px}}
 @media(max-width:420px){.race-splash-art{max-height:36svh}.race-splash-content{gap:10px}.race-fair-play{padding:12px}.race-fair-play p{font-size:.93rem}}
+
+/* Crop only the bottom progress/status strip printed into the offline image.
+   The actual HTML progress bar remains visible and unchanged. */
+.race-splash-art-frame{width:min(100%,860px,98.9svh);aspect-ratio:23/10;overflow:hidden;border-radius:16px;flex:none}
+.race-splash-art-frame .race-splash-art{display:block;width:100%;height:100%;max-height:none;object-fit:cover;object-position:center top;border-radius:0}
+@media(orientation:landscape) and (min-width:720px){.race-splash-art-frame{width:min(52%,195.5svh)}}
+@media(max-width:420px){.race-splash-art-frame{width:min(100%,82.8svh)}}
