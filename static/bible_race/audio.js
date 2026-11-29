@@ -7,9 +7,9 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  for(const k of ['master','music','effects'])settings[k]=Math.max(0,Math.min(1,Number(settings[k])||0));
  const id=globalThis.crypto?.randomUUID?.()||String(Date.now())+Math.random();
  const ownerKey='bible-race-online-sound-owner';
- const music=new Audio();music.id='bible-race-music';music.preload='auto';music.hidden=true;
+ const music=new Audio();music.id='bible-race-music';music.preload='metadata';music.hidden=true;music.setAttribute('playsinline','');
  document.body.append(music);
- let manifest,context,musicGain,activation=null,musicPending=null,mode='menu',current='',index=0,unlocked=false,gesture=false,ducked=0,ownsAudio=true;
+ let manifest,context,musicGain,activation=null,musicPending=null,mode='menu',current='',index=0,unlocked=false,gesture=false,ducked=0,ownsAudio=true,lastError='';
  const buffers=new Map(),files=new Map(),active=new Set(),seen=new Set(),recent=new Map(),played=[];
  const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('bible-race-online-sound'):null;
  const emitState=()=>document.dispatchEvent(new CustomEvent('bible-race-audio-state'));
@@ -18,10 +18,10 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  if(channel)channel.onmessage=e=>{if(e.data?.type==='claim'&&e.data.id!==id)relinquish()};
  window.addEventListener('storage',e=>{if(e.key===ownerKey&&e.newValue!==id)relinquish()});
  function claim(){ownsAudio=true;try{localStorage.setItem(ownerKey,id)}catch{}channel?.postMessage({type:'claim',id})}
- function allowed(){return ownsAudio&&!document.hidden&&!settings.muted&&unlocked}
+ function allowed(){return ownsAudio&&!document.hidden&&!settings.muted&&gesture}
  function mix(){
   const volume=allowed()?settings.master*settings.music*(ducked?.3:1):0;
-  if(musicGain&&context){const at=context.currentTime;musicGain.gain.cancelScheduledValues(at);musicGain.gain.setTargetAtTime(volume,at,.07);music.volume=1}else music.volume=volume;
+  if(musicGain&&context){const at=context.currentTime;musicGain.gain.cancelScheduledValues(at);musicGain.gain.setTargetAtTime(volume,at,.07);music.volume=1;music.muted=false}else{music.volume=volume;music.muted=volume===0}
   for(const item of active)item.gain.gain.value=allowed()?settings.master*settings.effects*item.volume/.55:0;
   document.body.classList.toggle('reduced-motion',settings.reduced);
  }
@@ -30,18 +30,21 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
   if(context&&context.state!=='closed')return context;
   try{
    context=new(window.AudioContext||window.webkitAudioContext)();
-   musicGain=context.createGain();musicGain.connect(context.destination);
-   context.createMediaElementSource(music).connect(musicGain);
-   context.onstatechange=()=>{unlocked=gesture&&context.state==='running';mix();emitState()};
-  }catch{context=null;musicGain=null}
+   const ctx=context;
+   ctx.onstatechange=()=>{if(context!==ctx)return;unlocked=gesture&&ctx.state==='running';mix();emitState()};
+   try{musicGain=ctx.createGain();musicGain.connect(ctx.destination);ctx.createMediaElementSource(music).connect(musicGain)}catch(e){musicGain=null;lastError='Music mixer: '+(e.name||'unavailable')}
+  }catch(e){context=null;musicGain=null;lastError='Audio context: '+(e.name||'unavailable')}
   return context;
  }
  function playMusic(){
-  if(!allowed()||!music.src)return;
-  if(musicPending||!music.paused)return;
+  if(!allowed()||!current)return Promise.resolve(false);
+  if(musicPending)return musicPending;
+  if(!music.paused)return Promise.resolve(true);
   const url=current;
-  const pending=music.play();
-  if(pending?.then){musicPending=pending;pending.catch(()=>{if(url===current)emitState()}).finally(()=>{if(musicPending===pending)musicPending=null})}
+  // Call play synchronously while the tap still grants media activation.
+  let attempt;try{attempt=music.play()}catch(e){lastError=e.name||'Music play failed';emitState();return Promise.resolve(false)}
+  const pending=Promise.resolve(attempt).then(()=>{if(url===current){lastError='';emitState()}return url===current&&!music.paused}).catch(e=>{if(url===current){lastError=e.name||'Music play failed';emitState()}return false}).finally(()=>{if(musicPending===pending)musicPending=null});
+  musicPending=pending;return pending;
  }
  function setMode(value){
   mode=value;
@@ -49,17 +52,23 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
   const url=manifest?.music?.[name]?.url;
   if(!url)return;
   if(current!==url){current=url;music.src=url;music.loop=mode==='menu';musicPending=null}
-  mix();playMusic();
+  mix();return playMusic();
  }
- function unlock(){
-  gesture=true;claim();const ctx=createContext();
-  if(!ctx){unlocked=true;setMode(mode);return Promise.resolve(true)}
-  if(ctx.state==='running'){unlocked=true;setMode(mode);return Promise.resolve(true)}
-  // Resume is initiated synchronously from capture-phase touch/click/key events.
-  if(!activation){activation=ctx.resume().then(()=>{unlocked=ctx.state==='running';setMode(mode);emitState();return unlocked}).catch(()=>false).finally(()=>activation=null)}
-  // Prime the media element during the actual gesture for iPhone Safari.
-  unlocked=true;setMode(mode);
-  return activation;
+ function unlock(userGesture=true){
+  if(userGesture){
+   gesture=true;claim();
+   // Safari's ambient Web Audio respects the ring/silent switch. This is a
+   // music-playing game, so use the media playback category when supported.
+   try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback'}catch{}
+  }
+  if(!gesture||!ownsAudio||document.hidden||settings.muted)return Promise.resolve(false);
+  const ctx=createContext();
+  // Both resume and play must start inside the gesture, not after an await.
+  if(ctx&&ctx.state!=='running'&&!activation){
+   try{activation=Promise.resolve(ctx.resume()).then(()=>{unlocked=ctx.state==='running';if(!unlocked)lastError='Audio context: '+ctx.state;mix();emitState();return unlocked}).catch(e=>{unlocked=false;lastError=e.name||'Audio resume failed';emitState();return false}).finally(()=>activation=null)}catch(e){unlocked=false;lastError=e.name||'Audio resume failed'}
+  }else if(ctx?.state==='running')unlocked=true;
+  const musicStarted=setMode(mode);
+  return Promise.all([activation||Promise.resolve(unlocked),musicStarted]).then(()=>{emitState();return api.enabled});
  }
  music.addEventListener('ended',()=>{if(mode==='race'){index=(index+1)%3;setMode(mode)}});
  function file(url){if(!files.has(url)){const pending=fetch(url).then(r=>{if(!r.ok)throw Error('Missing audio');return r.arrayBuffer()});files.set(url,pending);pending.catch(()=>files.delete(url))}return files.get(url)}
@@ -93,8 +102,11 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  // Activation precedes target handlers, including form submissions on the creator's phone.
  for(const event of ['pointerup','touchend','click'])document.addEventListener(event,()=>{unlock()},{capture:true,passive:true});
  document.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')unlock()},{capture:true});
- document.addEventListener('visibilitychange',()=>{if(document.hidden){music.pause();stopEffects()}else if(gesture)unlock();mix()});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){music.pause();stopEffects()}else if(gesture&&ownsAudio)unlock(false);mix()});
  window.addEventListener('pagehide',()=>{music.pause();stopEffects()});
- window.addEventListener('pageshow',()=>{if(gesture&&!document.hidden)unlock()});
- return{ready,unlock,play,setMode,settings,save,get enabled(){return allowed()&&(!context||context.state==='running')},get debug(){return{context:context?.state||'not-started',enabled:this.enabled,musicPlaying:!music.paused,activeEffects:active.size,musicPlayers:document.querySelectorAll('#bible-race-music').length,played:[...played]}}};
+ window.addEventListener('pageshow',()=>{if(gesture&&!document.hidden&&ownsAudio)unlock(false)});
+ music.addEventListener('playing',emitState);
+ music.addEventListener('error',()=>{lastError='Media error '+(music.error?.code||'unknown');emitState()});
+ const api={ready,unlock,play,setMode,settings,save,get enabled(){return allowed()&&(!context||context.state==='running')&&!!current&&!music.paused&&!music.error},get debug(){return{context:context?.state||'not-started',enabled:this.enabled,musicPlaying:!music.paused,lastError,mediaError:music.error?.code||null,mediaReadyState:music.readyState,sessionType:navigator.audioSession?.type||'unsupported',activeEffects:active.size,musicPlayers:document.querySelectorAll('#bible-race-music').length,played:[...played]}}};
+ return api;
 })();
