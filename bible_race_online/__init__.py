@@ -42,7 +42,8 @@ class RequestError(ValueError):
 class OnlineEngine(GameEngine):
     def _create(self, data, pid):
         super()._create(data, pid)
-        self.room.update(name=data['name'], owner=data['account_id'])
+        self.room.update(name=data['name'], owner=data['account_id'],creator=data.get('creator_name','Room creator'),
+                         created_at=self.clock())
 
     def _join(self, data, pid):
         result = super()._join(data, pid)
@@ -64,6 +65,12 @@ class OnlineEngine(GameEngine):
                 view['is_owner'] = p['account_id'] == self.room['owner']
             if owner:
                 safe['invite_path'] = '/bible-games/race?room=' + self.room['code']
+                if self.room['status']=='lobby':
+                    with self.store.connect() as db:
+                        pending=db.execute('''SELECT r.id,a.name,a.id AS account_id FROM online_join_requests r
+                            JOIN online_accounts a ON a.id=r.account_id WHERE r.room_id=? AND r.status='pending'
+                            ORDER BY r.created_at''',(self.room['id'],)).fetchall()
+                    safe['join_requests']=[dict(r,photo='/bible-games/race/photo/'+r['account_id']) for r in pending]
         return out
 
 
@@ -545,6 +552,103 @@ def preview(code):
         return jsonify(ok=True,name=engine.room['name'],taken=[p['character'] for p in engine.room['players']])
 
 
+@game.get('/api/rooms')
+def list_rooms():
+    row,rt=account(),runtime()
+    with rt.lock,rt.store.connect() as db:
+        requests={r['room_id']:r['status'] for r in db.execute(
+            'SELECT room_id,status FROM online_join_requests WHERE account_id=?',(row['id'],))}
+        rooms=[]
+        for engine in rt.engines.values():
+            room=engine.room
+            if room['status'] not in ('lobby','playing') or not room['players']:
+                continue
+            host=next((p for p in room['players'] if p['account_id']==room['owner']),room['players'][0])
+            rooms.append(dict(id=room['id'],name=room['name'],creator=room.get('creator') or host['nickname'],
+                              host=host['nickname'],character=host['character'],joined=len(room['players']),capacity=8,
+                              status=room['status'],created_at=room.get('created_at',0),request_status=requests.get(room['id']),
+                              is_member=any(p['account_id']==row['id'] for p in room['players'])))
+        return jsonify(ok=True,rooms=sorted(rooms,key=lambda r:r['created_at'],reverse=True))
+
+
+@game.post('/api/request-join')
+def request_join():
+    row,data,rt=account(),payload(),runtime()
+    if not public_account(row)['has_photo']:
+        raise RequestError('Add your scoreboard selfie before requesting a place.')
+    rt.limit(('request-join',row['id']),6,300)
+    with rt.lock:
+        if rt.active(row['id']):
+            raise RequestError('Leave your current room before requesting another.')
+        engine=next((e for e in rt.engines.values() if e.room['id']==data.get('room_id') and e.room['status']=='lobby'),None)
+        if not engine:
+            raise RequestError('That waiting room is unavailable.',404)
+        if len(engine.room['players'])>=8:
+            raise RequestError('That room is full.')
+        with rt.store.connect() as db:
+            previous=db.execute('SELECT id,status FROM online_join_requests WHERE room_id=? AND account_id=?',
+                                (engine.room['id'],row['id'])).fetchone()
+            if previous and previous['status'] in ('pending','approved','declined'):
+                return jsonify(ok=True,status=previous['status'])
+            pending=db.execute("SELECT COUNT(*) FROM online_join_requests WHERE room_id=? AND status='pending'",(engine.room['id'],)).fetchone()[0]
+            if pending>=50:
+                raise RequestError('This creator has many requests to review. Try again later.')
+            stamp=rt.clock()
+            if previous:
+                db.execute("UPDATE online_join_requests SET status='pending',created_at=?,updated_at=? WHERE id=?",(stamp,stamp,previous['id']))
+            else:
+                db.execute('INSERT INTO online_join_requests VALUES(?,?,?,?,?,?)',
+                           (identifier(),engine.room['id'],row['id'],'pending',stamp,stamp))
+        engine._transaction('join_requested',lambda:None)
+        key=next(k for k,e in rt.engines.items() if e is engine)
+        rt.publish(key)
+        return jsonify(ok=True,status='pending')
+
+
+@game.post('/api/review-join')
+def review_join():
+    row,data,rt=account(),payload(),runtime()
+    if not isinstance(data.get('accept'),bool):
+        raise RequestError('Choose Accept or Decline.')
+    with rt.lock:
+        key,engine,p=rt.member(row['id'])
+        if engine.room['owner']!=row['id'] or engine.room['status']!='lobby':
+            raise RequestError('Only this waiting room’s creator can review requests.',403)
+        with rt.store.connect() as db:
+            pending=db.execute("SELECT * FROM online_join_requests WHERE id=? AND room_id=? AND status='pending'",
+                               (str(data.get('request_id','')),engine.room['id'])).fetchone()
+            if not pending:
+                raise RequestError('That request is no longer pending.',404)
+            if data['accept'] and len(engine.room['players'])>=8:
+                raise RequestError('The room is full. Decline the request or free a place first.')
+            status='approved' if data['accept'] else 'declined'
+            db.execute('UPDATE online_join_requests SET status=?,updated_at=? WHERE id=?',(status,rt.clock(),pending['id']))
+        engine._transaction('join_request_reviewed',lambda:None)
+        rt.publish(key)
+        return jsonify(ok=True,state=engine.snapshot(p['id']))
+
+
+def approved_room(account_id,room_id):
+    rt=runtime()
+    engine=next((e for e in rt.engines.values() if e.room['id']==room_id and e.room['status']=='lobby'),None)
+    if not engine:
+        raise RequestError('That waiting room is unavailable.',404)
+    with rt.store.connect() as db:
+        approved=db.execute("SELECT 1 FROM online_join_requests WHERE room_id=? AND account_id=? AND status='approved'",
+                            (room_id,account_id)).fetchone()
+    if not approved:
+        raise RequestError('The creator needs to accept your request first.',403)
+    return engine
+
+
+@game.get('/api/approved-room/<room_id>')
+def approved_preview(room_id):
+    row,rt=account(),runtime()
+    with rt.lock:
+        engine=approved_room(row['id'],room_id)
+        return jsonify(ok=True,name=engine.room['name'],room_id=room_id,taken=[p['character'] for p in engine.room['players']])
+
+
 @game.post('/api/create')
 @game.post('/api/join')
 def enter():
@@ -564,19 +668,26 @@ def enter():
                 raise RequestError('All beta rooms are busy. Try again shortly.',503)
             key = identifier()
             engine = OnlineEngine(Store(rt.store.path,key,initialize=False),rt.clock)
-            engine.act('create_room',dict(name=text(data.get('name'),1,40,'Room name'),account_id=row['id']))
+            engine.act('create_room',dict(name=text(data.get('name'),1,40,'Room name'),account_id=row['id'],creator_name=nickname))
             existing = {e.room['code'] for e in rt.engines.values()}
             while engine.room['code'] in existing:
                 engine.act('cancel_room')
-                engine.act('create_room',dict(name=data['name'],account_id=row['id']))
+                engine.act('create_room',dict(name=data['name'],account_id=row['id'],creator_name=nickname))
             rt.engines[key] = engine
         else:
             code = str(data.get('code','')).strip().upper()
-            found = next(((k,e) for k,e in rt.engines.items() if e.room['code']==code and e.room['status']=='lobby'),None)
+            if code:
+                found = next(((k,e) for k,e in rt.engines.items() if e.room['code']==code and e.room['status']=='lobby'),None)
+            else:
+                approved=approved_room(row['id'],data.get('room_id'))
+                found=next((k,e) for k,e in rt.engines.items() if e is approved)
             if not found:
                 raise RequestError('That waiting room is unavailable.',404)
             key, engine = found
         joined = engine.act('join_room',dict(room_code=engine.room['code'],nickname=nickname,character=character,account_id=row['id']))
+        with rt.store.connect() as db:
+            db.execute("UPDATE online_join_requests SET status=CASE WHEN room_id=? THEN 'used' ELSE 'withdrawn' END,updated_at=? WHERE account_id=? AND status IN ('pending','approved')",
+                       (engine.room['id'],rt.clock(),row['id']))
         p = engine.player(joined['player_id'])
         rt.touch(key,engine,p)
         rt.publish(key)
@@ -630,6 +741,10 @@ def action():
             engine.end_match()
         else:
             engine.act(name,data,p['id'])
+        if name in {'start_match','play_again'}:
+            with rt.store.connect() as db:
+                db.execute("UPDATE online_join_requests SET status='expired',updated_at=? WHERE room_id=? AND status IN ('pending','approved')",
+                           (rt.clock(),engine.room['id']))
         rt.publish(key)
         return jsonify(ok=True,state=engine.snapshot(p['id']))
 

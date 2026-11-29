@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS online_accounts(
  recovery_hash TEXT NOT NULL,auth_version INTEGER NOT NULL DEFAULT 1,created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS online_identity_links(
  source_key TEXT PRIMARY KEY,account_id TEXT NOT NULL UNIQUE REFERENCES online_accounts(id));
+CREATE TABLE IF NOT EXISTS online_join_requests(
+ id TEXT PRIMARY KEY,room_id TEXT NOT NULL REFERENCES rooms(id),account_id TEXT NOT NULL REFERENCES online_accounts(id),
+ status TEXT NOT NULL CHECK(status IN ('pending','approved','declined','used','withdrawn','expired')),
+ created_at REAL NOT NULL,updated_at REAL NOT NULL,UNIQUE(room_id,account_id));
+CREATE INDEX IF NOT EXISTS online_requests_by_room ON online_join_requests(room_id,status);
+CREATE INDEX IF NOT EXISTS online_requests_by_account ON online_join_requests(account_id);
 CREATE TABLE IF NOT EXISTS online_memberships(
  player_id TEXT PRIMARY KEY REFERENCES players(id),account_id TEXT NOT NULL REFERENCES online_accounts(id));
 CREATE INDEX IF NOT EXISTS online_members_by_account ON online_memberships(account_id);

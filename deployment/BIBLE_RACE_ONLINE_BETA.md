@@ -44,6 +44,15 @@ offers Messenger when the device supports it, with copy-link fallback.
 The [Web Share API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/share)
 requires HTTPS and a user gesture.
 
+**Join room** also lists active rooms with the original creator, current host,
+joined-player count and waiting/racing status. A valid room code grants direct
+entry. Without a code, a player asks to join and the current room creator gets
+Accept/Decline controls. Acceptance opens character/name selection, followed by
+entry into the waiting room. Approval is bound to that account and room, persists
+across reconnect, and expires when a race starts. A declined request cannot use
+the approval path; a subsequently supplied valid code still grants direct entry.
+Discovery never exposes room codes, invite links, chat or private answers.
+
 All eight animals, 56 poses, four backgrounds, the question bank and the latest
 approved scoring/power-up rules are copied from the working offline source.
 Each phone sees its own environment and racers in that environment, while all
@@ -55,6 +64,20 @@ players by wins, best level and total correct answers; shared winners each get a
 win. Personal history shows recent races. Individual match ranking still uses
 level → correct answers → fewest unanswered → shared victory. Speed earns no
 extra points.
+
+## Shared questions with Millionaire
+
+Both games now load the same canonical `bible_race_online/question bank.json`,
+containing the exact 3,382 questions from the current offline Bible Race bank,
+including its current explanations, choices, answers and repetition keys.
+Millionaire retains its own prize ladder, question timing and selection rules;
+Bible Race retains its race rules. Each still has its own database and results.
+The legacy root `heavens_millionaire_questions.json` is synchronized as a
+compatibility export for existing tools. Runtime defaults use the canonical
+file; update that shared source for future editorial changes. The obsolete
+separate NIV replacement overlay is removed so it cannot alter one game's
+questions independently. Active/saved game snapshots retain their accepted
+question payloads through bank re-imports.
 
 ## Data and reliability
 

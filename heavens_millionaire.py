@@ -1302,45 +1302,9 @@ def export():
 
 
 def read_question_bank(question_path):
-    """Load the base bank and apply the separately versioned full-verse replacements."""
-    question_file = Path(question_path)
-    raw = question_file.read_bytes()
-    bank = json.loads(raw.decode('utf-8-sig'))
-    digest = hashlib.sha256(raw).hexdigest()
-    # Only the production bank has a sibling overlay. Explicit alternate banks
-    # (including test fixtures and administrator imports) remain independent.
-    overlay_path = question_file.with_name('heavens_millionaire_niv_replacements.json')
-    if question_file.name != 'heavens_millionaire_questions.json' or not overlay_path.exists():
-        return bank, digest
-    overlay_raw = overlay_path.read_bytes()
-    overlay = json.loads(overlay_raw.decode('utf-8-sig'))
-    replacements = overlay['replacements']
-    targets = {q['id']: q for q in bank['questions']
-               if q['question'].startswith('Identify the NIV Bible reference that begins')}
-    if (overlay.get('format') != 1 or not isinstance(replacements, dict)
-            or set(targets) != set(replacements)
-            or Counter(q['stage'] for q in targets.values())
-            != {'Beginner': 60, 'Intermediate': 60, 'Advanced': 10}):
-        raise ValueError('The NIV overlay must replace exactly the original 130 fragment questions.')
-    fields = {'question', 'options', 'correct_index', 'answer', 'explanation',
-              'source', 'verification_status', 'review'}
-    references = {q['source'] for q in replacements.values()}
-    if len(references) != 130:
-        raise ValueError('Duplicate NIV verse reference in replacement data.')
-    for ident, replacement in replacements.items():
-        if (set(replacement) != fields
-                or not replacement['question'].startswith('Where in the Bible is this verse found?\n\n')
-                or not replacement['question'].split('\n\n', 1)[1].strip()
-                or replacement['answer'] != replacement['source']
-                or not set(replacement['options']).issubset(references)
-                or targets[ident]['category'] != 'Identify the Bible Verse'):
-            raise ValueError('Invalid NIV verse replacement: ' + ident)
-        targets[ident].update(replacement)
-        bank.setdefault('repeat_keys_by_id', {})[ident] = [
-            'id:' + ident, 'verse-location:' + replacement['source'].casefold()]
-    # Changes to either file must trigger the normal transactional SQLite re-import.
-    digest = hashlib.sha256(raw + b'\0' + overlay_raw).hexdigest()
-    return bank, digest
+    """Load the self-contained question bank and its SQLite import fingerprint."""
+    raw = Path(question_path).read_bytes()
+    return json.loads(raw.decode('utf-8-sig')), hashlib.sha256(raw).hexdigest()
 
 
 def initialize(path, question_path):
@@ -1458,7 +1422,11 @@ def initialize(path, question_path):
 def register_heavens_millionaire(app, get_local_db):
     app.config.setdefault('HEAVENS_MILLIONAIRE_DATABASE', data_path('heavens_millionaire.db'))
     app.config.setdefault('HEAVENS_MILLIONAIRE_PHOTOS', data_path('heavens_millionaire_photos'))
-    app.config.setdefault('HEAVENS_MILLIONAIRE_QUESTIONS', str(Path(__file__).with_name('heavens_millionaire_questions.json')))
+    # Both games use the current Bible Race bank. Keep standalone Millionaire
+    # tools compatible when the multiplayer package is not installed.
+    shared = Path(__file__).parent / 'bible_race_online' / 'question bank.json'
+    app.config.setdefault('HEAVENS_MILLIONAIRE_QUESTIONS', str(shared if shared.is_file() else
+                                                           Path(__file__).with_name('heavens_millionaire_questions.json')))
     initialize(app.config['HEAVENS_MILLIONAIRE_DATABASE'], app.config['HEAVENS_MILLIONAIRE_QUESTIONS'])
     app.extensions['heavens_millionaire'] = dict(local_db=get_local_db, dummy_hash=generate_password_hash(secrets.token_urlsafe(24)))
     app.register_blueprint(game)

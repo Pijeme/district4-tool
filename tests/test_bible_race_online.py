@@ -245,6 +245,69 @@ class OnlineTests(unittest.TestCase):
         self.assertFalse(peer.is_connected('/bible-race'))
         self.assertEqual(clients[2].get(BASE+'state').status_code,404)
 
+    def test_room_browser_and_creator_approval_allow_join_without_disclosing_code(self):
+        clients,key,e=self.room();other,key2,e2=self.room();applicant=self.player()
+        rooms=applicant.get(BASE+'rooms').json['rooms']
+        self.assertEqual(len(rooms),2)
+        listed=next(r for r in rooms if r['id']==e.room['id'])
+        self.assertEqual(listed['joined'],2);self.assertEqual(listed['creator'],'Host')
+        self.assertNotIn('code',listed);self.assertNotIn(e.room['code'],json.dumps(rooms))
+        response=self.post(applicant,'request-join',room_id=e.room['id'])
+        self.assertEqual(response.status_code,200,response.json);self.assertEqual(response.json['status'],'pending')
+        owner=clients[0].get(BASE+'state').json['state']['room'];request_id=owner['join_requests'][0]['id']
+        self.assertNotIn('join_requests',clients[1].get(BASE+'state').json['state']['room'])
+        self.assertEqual(self.post(clients[1],'review-join',request_id=request_id,accept=True).status_code,403)
+        self.assertEqual(self.post(clients[0],'review-join',request_id=request_id,accept=True).status_code,200)
+        preview=applicant.get(BASE+'approved-room/'+e.room['id'])
+        self.assertEqual(preview.status_code,200,preview.json);self.assertNotIn('code',preview.json)
+        result=self.post(applicant,'join',room_id=e.room['id'],character='eagle')
+        self.assertEqual(result.status_code,200,result.json);self.assertEqual(len(e.room['players']),3)
+        self.assertNotIn('code',result.json['state']['room'])
+        with self.rt.store.connect() as db:
+            self.assertEqual(db.execute('SELECT status FROM online_join_requests WHERE id=?',(request_id,)).fetchone()[0],'used')
+        self.post(applicant,'action',action='leave')
+        self.assertEqual(self.post(applicant,'request-join',room_id=e.room['id']).json['status'],'pending')
+
+    def test_declined_requests_cannot_enter_but_valid_code_still_joins_directly(self):
+        clients,key,e=self.room();applicant=self.player()
+        self.post(applicant,'request-join',room_id=e.room['id'])
+        request_id=clients[0].get(BASE+'state').json['state']['room']['join_requests'][0]['id']
+        self.assertEqual(self.post(clients[0],'review-join',request_id=request_id,accept=False).status_code,200)
+        self.assertEqual(applicant.get(BASE+'approved-room/'+e.room['id']).status_code,403)
+        self.assertEqual(self.post(applicant,'join',room_id=e.room['id'],character='eagle').status_code,403)
+        self.assertEqual(self.post(applicant,'request-join',room_id=e.room['id']).json['status'],'declined')
+        self.assertEqual(self.post(applicant,'join',code=e.room['code'],character='eagle').status_code,200)
+
+    def test_requests_are_bound_to_account_and_room_and_survive_restore(self):
+        clients,key,e=self.room();other,key2,e2=self.room();applicant=self.player();stranger=self.player()
+        self.post(applicant,'request-join',room_id=e.room['id'])
+        request_id=clients[0].get(BASE+'state').json['state']['room']['join_requests'][0]['id']
+        self.assertEqual(self.post(other[0],'review-join',request_id=request_id,accept=True).status_code,404)
+        restored=self.new_app().extensions['bible_race']
+        self.assertEqual(restored.engines[key].snapshot(e.room['players'][0]['id'])['room']['join_requests'][0]['id'],request_id)
+        self.post(clients[0],'review-join',request_id=request_id,accept=True)
+        self.assertEqual(self.post(stranger,'join',room_id=e.room['id'],character='eagle').status_code,403)
+        self.assertEqual(self.app.test_client().get(BASE+'rooms').status_code,401)
+
+    def test_start_expires_approval_and_full_or_racing_rooms_reject_requests(self):
+        clients,key,e=self.room();applicant=self.player()
+        self.post(applicant,'request-join',room_id=e.room['id'])
+        request_id=clients[0].get(BASE+'state').json['state']['room']['join_requests'][0]['id']
+        self.post(clients[0],'review-join',request_id=request_id,accept=True)
+        self.post(clients[0],'action',action='start_match')
+        self.assertEqual(applicant.get(BASE+'approved-room/'+e.room['id']).status_code,404)
+        self.assertEqual(applicant.get(BASE+'rooms').json['rooms'][0]['status'],'playing')
+        self.assertEqual(self.post(applicant,'request-join',room_id=e.room['id']).status_code,404)
+        with self.rt.store.connect() as db:
+            self.assertEqual(db.execute('SELECT status FROM online_join_requests WHERE id=?',(request_id,)).fetchone()[0],'expired')
+
+    def test_full_room_rejects_requests_and_direct_entry(self):
+        clients,key,e=self.room(8);applicant=self.player()
+        listed=applicant.get(BASE+'rooms').json['rooms'][0]
+        self.assertEqual(listed['joined'],8)
+        self.assertEqual(self.post(applicant,'request-join',room_id=e.room['id']).status_code,400)
+        self.assertEqual(self.post(applicant,'join',code=e.room['code'],character='lion').status_code,400)
+
 
 class ExistingAccountTests(unittest.TestCase):
     def setUp(self):
