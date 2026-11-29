@@ -13,7 +13,20 @@ The main menu uses a new portrait version of the original home artwork. Its
 buttons are real HTML controls. Gameplay displays **Level X / 20**, with the
 question above the background. There is no Round or Question 1/1 label.
 
-New players register a unique name, a password of 3–128 characters and a selfie.
+Players already signed into the District website (pastors, area/sub-area/district
+overseers, members and other existing website accounts) or Millionaire enter
+Bible Race automatically, with **no second login or registration**. A stable
+provider ID links their race results; names alone never merge accounts. Existing
+Millionaire selfies are reused. If no selfie exists, only a photo is requested.
+The login form also accepts existing website or Millionaire credentials when a
+player is not already signed in. That game-only login does not grant ministry
+roles or copy existing passwords into the game database. Source password
+changes invalidate the game's linked session; account recovery remains with
+the original provider. Website identity checks read the existing local mirror
+without triggering Google synchronization or changing ministry records.
+
+Players without an existing account register a unique name, a password of
+3–128 characters and a selfie.
 The phone selfie-camera hint has a file-picker fallback. Consent explains that
 signed-in game players can see the photo on the scoreboard. Photos become
 320px WebP files with EXIF removed; original uploads are discarded. Limits:
@@ -147,6 +160,12 @@ creation, guest joining, creator-only sharing, eight racers/seven targets,
 changing answers, comic reveal and all four environments in both directions.
 A WebKit menu smoke test passed. Actual iPhone/Android devices, public TLS/proxy
 and multi-room load testing remain release checks.
+
+The account suite also checks automatic sign-in for pastor, area overseer,
+sub-area overseer, district overseer, member and Millionaire sessions, stable
+identity linking, selfie reuse, source-password revocation and protection
+against merging a different account with the same display name. Browser QA
+checks a signed-in pastor reaching the photo-only step without a login form.
 
 The existing Millionaire test
 `test_context_falls_back_to_complete_target_at_chapter_end_and_never_creates_storage`

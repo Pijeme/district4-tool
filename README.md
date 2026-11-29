@@ -4,6 +4,8 @@
 offers a choice of Bible Race or Heaven’s Millionaire. See
 [Bible Race beta setup and validation](deployment/BIBLE_RACE_ONLINE_BETA.md)
 for account storage, phone audio, tests and the WebSocket deployment setup.
+Existing District website and Millionaire sessions sign into Bible Race
+automatically; those players do not need another game login or password.
 
 **Who Wants to Be Heaven’s Millionaire?** is available at `/bible-games/millionaire`.
 It uses a separate persistent game database, compressed local player portraits,

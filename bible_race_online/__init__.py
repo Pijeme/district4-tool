@@ -5,9 +5,11 @@ unchanged. One threaded server process owns timers. SQLite persists each room
 and its relational results atomically in a separate game database.
 """
 import hashlib
+import hmac
 import io
 import json
 import logging
+import re
 import secrets
 import sqlite3
 import threading
@@ -186,22 +188,147 @@ def account(required=True):
     row = None
     if ident:
         with runtime().store.connect() as db:
-            row = db.execute('SELECT * FROM online_accounts WHERE id=?', (ident,)).fetchone()
+            row = db.execute('''SELECT a.*,l.source_key AS shared_key FROM online_accounts a
+                LEFT JOIN online_identity_links l ON l.account_id=a.id WHERE a.id=?''', (ident,)).fetchone()
         if row and row['auth_version'] != session.get('race_auth_version'):
             row = None
+        if row and row['shared_key']:
+            lookup=current_app.extensions['bible_race_identity']
+            identity=lookup('lookup',key=row['shared_key']) if lookup else None
+            if not identity or not secrets.compare_digest(identity['proof'],session.get('race_shared_proof','-')):
+                row=None
     if required and row is None:
         raise RequestError('Please sign in to Bible Race.', 401)
     return row
 
 
 def public_account(row):
-    return dict(id=row['id'],name=row['name'],photo='/bible-games/race/photo/'+row['id']) if row else None
+    if row is None:
+        return None
+    with runtime().store.connect() as db:
+        link=db.execute('SELECT source_key FROM online_identity_links WHERE account_id=?',(row['id'],)).fetchone()
+    return dict(id=row['id'],name=row['name'],photo='/bible-games/race/photo/'+row['id'],
+                has_photo=(Path(current_app.config['BIBLE_RACE_PHOTOS'])/(row['id']+'.webp')).is_file(),
+                shared='District website' if link and link['source_key'].startswith('district:') else 'Millionaire' if link else None)
 
 
-def sign_in(row):
+def sign_in(row,shared=None):
     session['race_account'] = row['id']
     session['race_auth_version'] = row['auth_version']
     session['race_csrf'] = secrets.token_urlsafe(32)
+    if shared:
+        session['race_shared_proof']=shared['proof']
+    else:
+        session.pop('race_shared_proof',None)
+    session.pop('race_skip_shared',None)
+
+
+def use_shared(identity):
+    """Link only a provider-verified ID, never a matching display name."""
+    rt=runtime()
+    with rt.lock,rt.store.connect() as db:
+        found=db.execute('SELECT account_id FROM online_identity_links WHERE source_key=?',(identity['key'],)).fetchone()
+        ident=found['account_id'] if found else identifier()
+        name=str(identity['name'] or 'Racer')[:100]
+        if not found:
+            db.execute('INSERT INTO online_accounts VALUES(?,?,?,?,?,1,?)',
+                       (ident,name,'linked:'+identity['key'],'','',rt.clock()))
+            db.execute('INSERT INTO online_identity_links VALUES(?,?)',(identity['key'],ident))
+        else:
+            db.execute('UPDATE online_accounts SET name=? WHERE id=?',(name,ident))
+        row=db.execute('SELECT * FROM online_accounts WHERE id=?',(ident,)).fetchone()
+    photo=Path(current_app.config['BIBLE_RACE_PHOTOS'])/(ident+'.webp')
+    source=identity.get('photo_path')
+    if source and not photo.is_file() and Path(source).is_file():
+        try:
+            with Image.open(source) as image:
+                portrait=ImageOps.fit(ImageOps.exif_transpose(image).convert('RGB'),(320,320))
+            photo.parent.mkdir(parents=True,exist_ok=True)
+            portrait.save(photo,'WEBP',quality=85)
+        except (OSError,ValueError):
+            pass  # Ask for a new selfie if the original portrait is unavailable.
+    if (session.get('race_account')!=ident or session.get('race_auth_version')!=row['auth_version']
+            or session.get('race_shared_proof')!=identity['proof'] or not session.get('race_csrf')):
+        sign_in(row,identity)
+    return row
+
+
+def existing_game_identity(get_local_db,mode='session',username='',password='',key=None):
+    """Read existing website/Millionaire accounts; never copy or change credentials.
+
+    Direct game sign-in does not grant any ministry role or website session.
+    A keyed credential fingerprint invalidates this game's session on password
+    changes without storing the original password in the new database/cookie.
+    """
+    import heavens_millionaire as hm
+    local=get_local_db()
+    def staff(name,kind='staff'):
+        table='sheet_accounts_cache' if kind=='staff' else 'sheet_members_account_cache'
+        rows=local.execute('SELECT * FROM '+table+' WHERE LOWER(TRIM(username))=LOWER(TRIM(?)) LIMIT 2',(name,)).fetchall()
+        return rows[0] if len(rows)==1 else None
+    def fingerprint(value):
+        return hmac.new(str(current_app.secret_key).encode(),value.encode(),hashlib.sha256).hexdigest()
+    def portrait(owner):
+        filename=owner['photo'] if owner else None
+        if filename and owner['consented_at'] and re.fullmatch(r'[a-f0-9]{48}\.jpg',filename):
+            return str(Path(current_app.config['HEAVENS_MILLIONAIRE_PHOTOS'])/filename)
+        return None
+    def website(row,kind):
+        canonical=kind+':'+row['username'].strip().casefold()
+        owner=hm.db().execute('SELECT * FROM game_players WHERE site_key=?',(canonical,)).fetchone()
+        return dict(key='district:'+canonical,name=row['name'] or row['username'],
+                    proof=fingerprint(canonical+'\0'+str(row['password'] or '').strip()),photo_path=portrait(owner))
+    def millionaire(owner):
+        return dict(key='millionaire:'+owner['id'],name=owner['name'],
+                    proof=fingerprint(owner['id']+':'+str(owner['auth_version'])+':'+str(owner['password_hash'] or '')),
+                    photo_path=portrait(owner))
+    if mode=='session':
+        owner=hm.player(False)
+        if owner and not owner['site_key']:
+            full=hm.db().execute('''SELECT p.*,c.auth_version,c.password_hash FROM game_players p
+                JOIN game_player_credentials c ON c.player_id=p.id WHERE p.id=?''',(owner['id'],)).fetchone()
+            return millionaire(full)
+        name=(session.get('ao_username') if session.get('ao_logged_in') is True else
+              session.get('pastor_username') if session.get('pastor_logged_in') is True else
+              session.get('username') if session.get('member_logged_in') is True else None)
+        if isinstance(name,str) and name.strip():
+            row=staff(name)
+            if row:
+                return website(row,'staff')
+            row=staff(name,'member')
+            return website(row,'member') if row else None
+        return None
+    if mode=='lookup':
+        if key and key.startswith('district:'):
+            _,kind,name=key.split(':',2)
+            if kind not in ('staff','member'):
+                return None
+            row=staff(name,kind)
+            return website(row,kind) if row else None
+        if key and key.startswith('millionaire:'):
+            owner=hm.db().execute('''SELECT p.*,c.auth_version,c.password_hash FROM game_players p
+                JOIN game_player_credentials c ON c.player_id=p.id WHERE p.id=? AND p.site_key IS NULL''',(key.split(':',1)[1],)).fetchone()
+            return millionaire(owner) if owner else None
+        return None
+    if mode=='website':
+        row=staff(username)
+        kind='staff'
+        if row is None:
+            row=staff(username,'member');kind='member'
+        if (not row or not password.strip() or
+                not hmac.compare_digest(str(row['password'] or '').strip().encode(),password.strip().encode())):
+            raise RequestError('The website username or password is incorrect.',401)
+        return website(row,kind)
+    if mode=='millionaire':
+        code=username.strip().upper()
+        owner=hm.db().execute('''SELECT p.*,c.auth_version,c.password_hash FROM game_players p
+            JOIN game_player_credentials c ON c.player_id=p.id
+            WHERE (p.player_code=? OR p.username=lower(?)) AND p.site_key IS NULL''',(code,code)).fetchone()
+        encoded=owner['password_hash'] if owner else current_app.extensions['heavens_millionaire']['dummy_hash']
+        if not check_password_hash(encoded or current_app.extensions['heavens_millionaire']['dummy_hash'],password) or not owner:
+            raise RequestError('The Millionaire username, Player ID or password is incorrect.',401)
+        return millionaire(owner)
+    return None
 
 
 def csrf():
@@ -248,6 +375,11 @@ def page():
 @game.get('/api/bootstrap')
 def bootstrap():
     session.setdefault('race_csrf',secrets.token_urlsafe(32))
+    lookup=current_app.extensions['bible_race_identity']
+    if lookup and not session.get('race_skip_shared'):
+        identity=lookup('session')
+        if identity:
+            use_shared(identity)
     row = account(False)
     state = None
     rt = runtime()
@@ -260,7 +392,8 @@ def bootstrap():
                 rt.touch(key,engine,p)
                 state = engine.snapshot(p['id'])
     return jsonify(ok=True,csrf=session['race_csrf'],account=public_account(row),state=state,
-                   characters=ANIMALS,modes=list(QUESTION_MODES),developer=bool(current_app.extensions['bible_race_admin']()))
+                   characters=ANIMALS,modes=list(QUESTION_MODES),developer=bool(current_app.extensions['bible_race_admin']()),
+                   existing_accounts=lookup is not None)
 
 
 @game.post('/api/register')
@@ -311,6 +444,16 @@ def register():
 def login():
     data, rt = payload(), runtime()
     rt.limit(('login',request.remote_addr),12,300)
+    kind=data.get('account_type','race')
+    if kind in ('website','millionaire'):
+        lookup=current_app.extensions['bible_race_identity']
+        if not lookup:
+            raise RequestError('Existing account sign-in is unavailable here.')
+        identity=lookup(kind,username=text(data.get('name'),1,100,'Username'),password=str(data.get('password',''))[:129])
+        row=use_shared(identity)
+        return jsonify(ok=True,account=public_account(row),csrf=session['race_csrf'])
+    if kind!='race':
+        raise RequestError('Choose a valid account type.')
     name = text(data.get('name'),1,20,'Name').casefold()
     with rt.store.connect() as db:
         row = db.execute('SELECT * FROM online_accounts WHERE name_key=?',(name,)).fetchone()
@@ -346,9 +489,34 @@ def logout():
     row = account(False)
     if row:
         runtime().revoke(row['id'])
-    for key in ('race_account','race_auth_version','race_csrf'):
+    for key in ('race_account','race_auth_version','race_csrf','race_shared_proof'):
         session.pop(key,None)
+    session['race_skip_shared']=True
     return jsonify(ok=True)
+
+
+@game.post('/api/photo')
+def upload_photo():
+    row=account()
+    runtime().limit(('photo',row['id']),10,3600)
+    if request.form.get('consent')!='true':
+        raise RequestError('Confirm the selfie and scoreboard notice.')
+    upload=request.files.get('photo')
+    if not upload:
+        raise RequestError('Take or select your selfie.')
+    raw=upload.stream.read(6*1024*1024+1)
+    if len(raw)>6*1024*1024:
+        raise RequestError('Choose a selfie smaller than 6 MB.')
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.width*image.height>16000000:
+                raise ValueError('Image too large')
+            image=ImageOps.fit(ImageOps.exif_transpose(image).convert('RGB'),(320,320))
+    except (ValueError,OSError,UnidentifiedImageError,Image.DecompressionBombError):
+        raise RequestError('Choose a valid JPEG, PNG or WebP selfie.') from None
+    path=Path(current_app.config['BIBLE_RACE_PHOTOS'])/(row['id']+'.webp')
+    path.parent.mkdir(parents=True,exist_ok=True);image.save(path,'WEBP',quality=85)
+    return jsonify(ok=True,account=public_account(row))
 
 
 @game.get('/photo/<ident>')
@@ -381,6 +549,8 @@ def preview(code):
 @game.post('/api/join')
 def enter():
     row, data, rt = account(), payload(), runtime()
+    if not public_account(row)['has_photo']:
+        raise RequestError('Add your scoreboard selfie before joining a race.')
     rt.limit(('enter',row['id']),12,300)
     with rt.lock:
         if rt.active(row['id']):
@@ -388,7 +558,7 @@ def enter():
         character = data.get('character')
         if character not in ANIMALS:
             raise RequestError('Choose your animal.')
-        nickname = text(data.get('nickname') or row['name'],1,20,'Racer name')
+        nickname = text(data.get('nickname') or row['name'][:20],1,20,'Racer name')
         if request.path.endswith('/create'):
             if len(rt.engines)>=current_app.config.get('BIBLE_RACE_MAX_ROOMS',64):
                 raise RequestError('All beta rooms are busy. Try again shortly.',503)
@@ -480,7 +650,8 @@ def scores():
 def admin():
     developer()
     with runtime().store.connect() as db:
-        rows = db.execute('SELECT id,name,created_at FROM online_accounts ORDER BY created_at DESC').fetchall()
+        rows = db.execute('''SELECT a.id,a.name,a.created_at,l.source_key AS shared_key FROM online_accounts a
+            LEFT JOIN online_identity_links l ON l.account_id=a.id ORDER BY a.created_at DESC''').fetchall()
     return jsonify(ok=True,accounts=[dict(row) for row in rows])
 
 
@@ -490,6 +661,8 @@ def admin_reset():
     ident, rt = str(payload().get('id','')), runtime()
     password, code = secrets.token_urlsafe(6), secrets.token_hex(6).upper()
     with rt.store.connect() as db:
+        if db.execute('SELECT 1 FROM online_identity_links WHERE account_id=?',(ident,)).fetchone():
+            raise RequestError('Reset this account through its existing website or Millionaire account.')
         if not db.execute('SELECT 1 FROM online_accounts WHERE id=?',(ident,)).fetchone():
             raise RequestError('Account not found.',404)
         db.execute('UPDATE online_accounts SET password_hash=?,recovery_hash=?,auth_version=auth_version+1 WHERE id=?',
@@ -505,12 +678,13 @@ def service_worker():
     return response
 
 
-def register_bible_race(app, admin_check=lambda: False):
+def register_bible_race(app, admin_check=lambda: False,identity_lookup=None):
     import os
     base = Path(os.environ.get('DATA_DIR') or app.root_path)
     app.config.setdefault('BIBLE_RACE_DATABASE',str(base/'bible_race_online.db'))
     app.config.setdefault('BIBLE_RACE_PHOTOS',str(base/'bible_race_photos'))
     app.extensions['bible_race_admin'] = admin_check
+    app.extensions['bible_race_identity'] = identity_lookup
     sio = SocketIO(app,async_mode='threading',manage_session=False,path='bible-race-socket',
                    max_http_buffer_size=16384,ping_interval=10,ping_timeout=20,logger=False,engineio_logger=False)
     rt = Rooms(app,sio)
@@ -550,6 +724,9 @@ def register_bible_race(app, admin_check=lambda: False):
             with rt.store.connect() as db:
                 row = db.execute('SELECT auth_version FROM online_accounts WHERE id=?',(peer['account'],)).fetchone()
             if not row or row['auth_version']!=peer['version']:
+                sio.server.disconnect(request.sid,namespace=NS)
+                return dict(ok=False)
+            if not account(False):
                 sio.server.disconnect(request.sid,namespace=NS)
                 return dict(ok=False)
             engine = rt.engines.get(peer['key'])

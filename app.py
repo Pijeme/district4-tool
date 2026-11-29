@@ -9336,8 +9336,11 @@ register_registration_sync(
 from heavens_millionaire import register_heavens_millionaire
 register_heavens_millionaire(app, get_db)
 
-from bible_race_online import register_bible_race
-bible_race_socketio = register_bible_race(app, admin_check=website_owner)
+from bible_race_online import register_bible_race, existing_game_identity
+bible_race_socketio = register_bible_race(
+    app, admin_check=website_owner,
+    identity_lookup=lambda mode, **values: existing_game_identity(get_db, mode, **values),
+)
 
 with app.app_context():
     init_db()

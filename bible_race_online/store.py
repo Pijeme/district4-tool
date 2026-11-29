@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS online_states(room_key TEXT PRIMARY KEY,payload TEXT 
 CREATE TABLE IF NOT EXISTS online_accounts(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,name_key TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,
  recovery_hash TEXT NOT NULL,auth_version INTEGER NOT NULL DEFAULT 1,created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS online_identity_links(
+ source_key TEXT PRIMARY KEY,account_id TEXT NOT NULL UNIQUE REFERENCES online_accounts(id));
 CREATE TABLE IF NOT EXISTS online_memberships(
  player_id TEXT PRIMARY KEY REFERENCES players(id),account_id TEXT NOT NULL REFERENCES online_accounts(id));
 CREATE INDEX IF NOT EXISTS online_members_by_account ON online_memberships(account_id);

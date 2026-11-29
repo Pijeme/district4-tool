@@ -1,6 +1,7 @@
 """Online account, multi-room, authorization, persistence and engine integration."""
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +10,7 @@ from pathlib import Path
 from flask import Flask, session
 from PIL import Image
 
-from bible_race_online import register_bible_race
+from bible_race_online import register_bible_race, existing_game_identity
 from bible_race_online.engine import GameError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,7 +93,7 @@ class OnlineTests(unittest.TestCase):
         with self.rt.store.connect() as db:
             record=db.execute('SELECT * FROM online_accounts').fetchone()
         self.assertNotEqual(record['password_hash'],'abc');self.assertNotEqual(record['recovery_hash'],c.recovery)
-        self.assertEqual(c.get(c.account['photo']).status_code,200)
+        response=c.get(c.account['photo']);self.assertEqual(response.status_code,200);response.close()
         self.assertEqual(self.app.test_client().get(c.account['photo']).status_code,403)
         result=self.post(c,'recover',name=c.account['name'],password='new',recovery_code=c.recovery)
         self.assertEqual(result.status_code,200,result.json)
@@ -243,6 +244,125 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.json)
         self.assertFalse(peer.is_connected('/bible-race'))
         self.assertEqual(clients[2].get(BASE+'state').status_code,404)
+
+
+class ExistingAccountTests(unittest.TestCase):
+    def setUp(self):
+        import heavens_millionaire as hm
+        self.hm=hm
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.directory=Path(self.temp.name)
+        self.local=sqlite3.connect(':memory:');self.local.row_factory=sqlite3.Row;self.addCleanup(self.local.close)
+        self.local.executescript('''CREATE TABLE sheet_accounts_cache(
+            username TEXT,password TEXT,name TEXT,age TEXT,sex TEXT,church_address TEXT,position TEXT);
+            INSERT INTO sheet_accounts_cache VALUES('pastor','pastor-secret','Existing Pastor','1','Church','Church','Pastor');
+            INSERT INTO sheet_accounts_cache VALUES('ao','ao-secret','Existing Overseer','1','Church','Church','Area Overseer');
+            INSERT INTO sheet_accounts_cache VALUES('do','do-secret','District Overseer','1','Church','Church','District Overseer');
+            INSERT INTO sheet_accounts_cache VALUES('sao','sao-secret','Sub Area Overseer','1','Church','Church','Sub Area Overseer');
+            CREATE TABLE sheet_members_account_cache(username TEXT,password TEXT,name TEXT,area_number TEXT,
+                church_id TEXT,church_address TEXT,pastor TEXT);
+            INSERT INTO sheet_members_account_cache VALUES('member','member-secret','Existing Member','1','Church','Church','Existing Pastor');
+            INSERT INTO sheet_members_account_cache VALUES('pastor','shadow-secret','Wrong Person','1','Church','Church','Existing Pastor');''')
+        self.app=Flask(__name__,root_path=str(ROOT))
+        self.app.config.update(TESTING=True,SECRET_KEY='shared-identity-test',BIBLE_RACE_DATABASE=str(self.directory/'race.db'),
+            BIBLE_RACE_PHOTOS=str(self.directory/'race-photos'),HEAVENS_MILLIONAIRE_DATABASE=str(self.directory/'millionaire.db'),
+            HEAVENS_MILLIONAIRE_PHOTOS=str(self.directory/'millionaire-photos'))
+        hm.register_heavens_millionaire(self.app,lambda:self.local)
+        register_bible_race(self.app,identity_lookup=lambda mode,**values:existing_game_identity(lambda:self.local,mode,**values))
+        self.rt=self.app.extensions['bible_race']
+
+    def bootstrap(self,client):
+        result=client.get(BASE+'bootstrap');self.assertEqual(result.status_code,200,result.json)
+        client.csrf=result.json['csrf'];return result.json
+
+    def post(self,client,path,**data):
+        response=client.post(BASE+path,json=data,headers={'X-CSRF-Token':client.csrf})
+        if response.json.get('csrf'):client.csrf=response.json['csrf']
+        return response
+
+    def millionaire(self,name='Shared Racer'):
+        from werkzeug.security import generate_password_hash
+        ident='a'*32;filename='b'*48+'.jpg'
+        folder=self.directory/'millionaire-photos';folder.mkdir()
+        Image.new('RGB',(320,320),'#bb9900').save(folder/filename)
+        with self.app.app_context(),self.hm.transaction() as db:
+            db.execute('''INSERT INTO game_players(id,player_code,name,photo,consented_at,created_at,username)
+                VALUES(?,?,?,?,?,?,?)''',(ident,'HM-TEST',name,filename,100.,100.,'million_racer'))
+            db.execute('INSERT INTO game_player_credentials(player_id,password_hash) VALUES(?,?)',
+                       (ident,generate_password_hash('million-secret')))
+        return ident
+
+    def test_already_signed_in_staff_and_members_skip_game_login(self):
+        changes=self.local.total_changes
+        for username,flags in [('pastor',dict(pastor_logged_in=True,pastor_username='pastor')),
+                               ('ao',dict(ao_logged_in=True,ao_username='ao')),
+                               ('do',dict(ao_logged_in=True,ao_username='do')),
+                               ('sao',dict(ao_logged_in=True,ao_username='sao')),
+                               ('member',dict(member_logged_in=True,username='member'))]:
+            c=self.app.test_client()
+            with c.session_transaction() as s:s.update(flags)
+            first=self.bootstrap(c);self.assertEqual(first['account']['shared'],'District website')
+            self.assertFalse(first['account']['has_photo'])
+            second=self.bootstrap(c)
+            self.assertEqual(first['account']['id'],second['account']['id'])
+            self.assertEqual(first['csrf'],second['csrf'])
+            self.assertEqual(self.post(c,'create',name='Room',character='lion').status_code,400)
+        self.assertEqual(self.local.total_changes,changes)
+        with self.rt.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM online_accounts').fetchone()[0],5)
+            self.assertTrue(all(row['password_hash']=='' for row in db.execute('SELECT * FROM online_accounts')))
+
+    def test_already_signed_in_millionaire_reuses_selfie_and_account(self):
+        ident=self.millionaire();c=self.app.test_client()
+        with c.session_transaction() as s:s.update(hm_player=ident,hm_auth_version=1)
+        result=self.bootstrap(c)
+        self.assertEqual(result['account']['name'],'Shared Racer')
+        self.assertEqual(result['account']['shared'],'Millionaire');self.assertTrue(result['account']['has_photo'])
+        response=self.post(c,'create',name='Friends',character='lion')
+        self.assertEqual(response.status_code,200,response.json)
+        photo=c.get(result['account']['photo']);self.assertEqual(photo.status_code,200);photo.close()
+        with self.app.app_context(),self.hm.transaction() as db:
+            db.execute('UPDATE game_player_credentials SET auth_version=2 WHERE player_id=?',(ident,))
+        self.assertEqual(c.get(BASE+'state').status_code,401)
+
+    def test_existing_credentials_work_without_granting_ministry_role_or_copying_password(self):
+        c=self.app.test_client();self.bootstrap(c);before=self.local.total_changes
+        self.assertEqual(self.post(c,'login',account_type='website',name='PASTOR',password='shadow-secret').status_code,401)
+        result=self.post(c,'login',account_type='website',name='PASTOR',password='pastor-secret')
+        self.assertEqual(result.status_code,200,result.json);linked=result.json['account']['id']
+        with c.session_transaction() as s:
+            self.assertNotIn('pastor_logged_in',s);self.assertNotIn('ao_logged_in',s)
+            self.assertNotIn('pastor-secret',str(dict(s)))
+        with self.rt.store.connect() as db:
+            row=db.execute('SELECT * FROM online_accounts WHERE id=?',(linked,)).fetchone()
+            self.assertEqual(row['password_hash'],'');self.assertEqual(row['recovery_hash'],'')
+        self.assertEqual(self.local.total_changes,before)
+        data=io.BytesIO();Image.new('RGB',(200,200),'#105688').save(data,'JPEG');data.seek(0)
+        response=c.post(BASE+'photo',data=dict(consent='true',photo=(data,'selfie.jpg')),headers={'X-CSRF-Token':c.csrf})
+        self.assertEqual(response.status_code,200,response.json);self.assertTrue(response.json['account']['has_photo'])
+        self.assertEqual(self.post(c,'create',name='Room',character='lion').status_code,200)
+        sio=self.app.extensions['bible_race_socketio']
+        peer=sio.test_client(self.app,namespace='/bible-race',auth={'csrf':c.csrf},flask_test_client=c)
+        self.assertTrue(peer.emit('heartbeat',namespace='/bible-race',callback=True)['ok'])
+        self.local.execute("UPDATE sheet_accounts_cache SET password='changed' WHERE username='pastor'")
+        self.assertEqual(c.get(BASE+'state').status_code,401)
+        peer.emit('heartbeat',namespace='/bible-race')
+        self.assertFalse(peer.is_connected('/bible-race'))
+
+    def test_millionaire_credentials_and_session_resolve_to_same_identity(self):
+        ident=self.millionaire();c=self.app.test_client();self.bootstrap(c)
+        result=self.post(c,'login',account_type='millionaire',name='million_racer',password='million-secret')
+        self.assertEqual(result.status_code,200,result.json);linked=result.json['account']['id']
+        with c.session_transaction() as s:s.update(hm_player=ident,hm_auth_version=1)
+        self.assertEqual(self.bootstrap(c)['account']['id'],linked)
+
+    def test_existing_name_does_not_hijack_a_race_account(self):
+        ident=self.millionaire('Same Name')
+        with self.rt.store.connect() as db:
+            db.execute('INSERT INTO online_accounts VALUES(?,?,?,?,?,1,?)',('c'*32,'Same Name','same name','hash','hash',100.))
+        c=self.app.test_client()
+        with c.session_transaction() as s:s.update(hm_player=ident,hm_auth_version=1)
+        self.assertNotEqual(self.bootstrap(c)['account']['id'],'c'*32)
 
 
 if __name__=='__main__':
