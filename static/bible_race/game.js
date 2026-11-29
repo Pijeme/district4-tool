@@ -11,17 +11,17 @@
  const zoneFor=level=>envs.findIndex(e=>level>=e.min&&level<=e.max);
  let boot,csrf='',me=null,state=null,socket=null,view='',busy=false,selected='lion',targetPower=null,basePerf=0,baseServer=0,noticeTimer,phaseKey='',tickKey='',polling=false,lastVersion=-1,lastMatch='',network='Connecting',invite=new URL(location.href).searchParams.get('room')||'',lastOnline=performance.now(),recoveryContinue=null;
  const seenEffects=new Set();
- function notice(message){$('#notice').textContent=message;$('#notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#notice').hidden=true,5000)}
+ function notice(message){const dialog=$('#modal');if(dialog?.open){let status=dialog.querySelector('.race-modal-notice');if(!status){status=document.createElement('p');status.className='race-modal-notice';status.setAttribute('role','alert');$('#modal-body').append(status)}status.textContent=message;return}$('#notice').textContent=message;$('#notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#notice').hidden=true,5000)}
  function modal(html){$('#modal-body').innerHTML=html;if(!$('#modal').open)$('#modal').showModal()}
  function closeModal(){$('#modal').close()}
  function now(){return baseServer+(performance.now()-basePerf)/1000}
  function sync(server,sent=performance.now()){const elapsed=(performance.now()-sent)/1000;baseServer=server+elapsed/2;basePerf=performance.now()}
- async function request(path,data,form=false){
-  const options={credentials:'same-origin',cache:'no-store'};const sent=performance.now();
+ async function request(path,data,form=false,signal){
+  const options={credentials:'same-origin',cache:'no-store',...(signal?{signal}:{})};const sent=performance.now();
   if(data!==undefined){options.method='POST';options.headers={'X-CSRF-Token':csrf};if(form)options.body=data;else{options.headers['Content-Type']='application/json';options.body=JSON.stringify(data)}}
   const response=await fetch(API+path,options);const result=await response.json().catch(()=>({error:'The server could not complete that request.'}));
   if(result.csrf)csrf=result.csrf;
-  if(!response.ok||!result.ok){if(response.status===401){me=null;disconnect();state=null;lastVersion=-1;if(!document.body.classList.contains('race-startup'))home()}const error=Error(result.error||'Please try again.');error.status=response.status;throw error}
+  if(!response.ok||!result.ok){if(response.status===413)throw Error('The photo is too large. Choose a smaller photo and try again.');if(response.status===401){me=null;disconnect();state=null;lastVersion=-1;if(!document.body.classList.contains('race-startup'))home()}const error=Error(result.error||'Please try again.');error.status=response.status;throw error}
   if(result.state?.server_time)sync(result.state.server_time,sent);
   lastOnline=performance.now();return result;
  }
@@ -29,12 +29,70 @@
  function nav(name){document.body.classList.remove('under-freeze');view=name;app.scrollTop=0;window.scrollTo(0,0)}
  function home(){nav('home');audio.setMode('menu');app.innerHTML=`<section class="home" aria-label="Bible Race Beta main menu"><div class="home-art" aria-hidden="true"></div><div class="home-actions"><button class="primary" data-go="create">Create room</button><div class="home-row"><button class="gold" data-go="join">Join room</button><button data-go="scores">Check scores</button></div><div class="home-row"><button class="quiet" data-go="rules">How to play</button><button class="quiet" data-go="settings">Sound & settings</button></div><p class="home-account">${me?`Playing as <strong>${esc(me.name)}</strong> <button class="quiet" data-go="logout">Sign out</button>`:`<button class="quiet" data-go="login">Sign in / Create account</button>`}</p>${boot?.developer?'<button class="quiet" data-go="admin">Developer · game accounts</button>':''}</div></section>`}
  function needsAccount(next){if(me){if(!me.has_photo){profilePhoto(next);return}next();return}auth('login',()=>needsAccount(next))}
- function profilePhoto(next){modal(`<h2>Add your scoreboard selfie</h2><p>You?re already signed in as <strong>${esc(me.name)}</strong>. Add a photo for the race scoreboard.</p><form id="photo-form" class="form-stack"><label>Your selfie<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="user" required></label><label class="check"><input type="checkbox" name="consent" required><span>I agree to show my selfie and name to other Bible Race players on the scoreboard.</span></label><button class="primary">Save selfie & continue</button></form>`);$('#photo-form').onsubmit=e=>{e.preventDefault();run(async()=>{const form=new FormData(e.target);form.set('consent','true');const result=await request('photo',form,true);me=result.account;closeModal();next()})}}
+ // Photos are displayed at 320px on the scoreboard. Resize on the phone so
+ // high-resolution camera photos do not exceed the proxy/server upload limit.
+ async function prepareSelfie(file){
+  if(!file||!file.size)throw Error('Take or select a selfie first.');
+  if(file.size>30*1024*1024)throw Error('This photo is too large. Choose a smaller photo.');
+  const url=URL.createObjectURL(file);
+  let timer;
+  try{
+   const image=await new Promise((resolve,reject)=>{
+    const img=new Image();
+    timer=setTimeout(()=>reject(Error('The photo could not be opened. Choose another photo.')),12000);
+    img.onload=()=>resolve(img);img.onerror=()=>reject(Error('This photo format could not be opened. Choose a JPEG, PNG or WebP photo.'));
+    img.src=url;
+   });
+   const side=Math.min(image.naturalWidth,image.naturalHeight);
+   if(!side)throw Error('The photo is empty. Choose another photo.');
+   const canvas=document.createElement('canvas');canvas.width=canvas.height=Math.min(640,side);
+   const ctx=canvas.getContext('2d');if(!ctx)throw Error('Could not resize the photo.');
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+   ctx.drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,canvas.width,canvas.height);
+   const blob=await new Promise((resolve,reject)=>{
+    clearTimeout(timer);timer=setTimeout(()=>reject(Error('Could not prepare the photo. Try another photo.')),12000);
+    canvas.toBlob(value=>value?resolve(value):reject(Error('Could not prepare the photo.')),'image/jpeg',.85);
+   });
+   return blob;
+  }finally{clearTimeout(timer);URL.revokeObjectURL(url)}
+ }
+ async function sendSelfie(path,form){
+  if(form.get('consent')!=='true')throw Error('Please agree to the scoreboard selfie notice.');
+  const photo=await prepareSelfie(form.get('photo'));
+  form.set('photo',photo,'selfie.jpg');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+  try{return await request(path,form,true,controller.signal)}
+  catch(e){if(e.name==='AbortError')throw Error('The upload took too long. Check your connection and try again.');throw e}
+  finally{clearTimeout(timer)}
+ }
+ function profilePhoto(next){
+  modal(`<h2>Add your scoreboard selfie</h2><p>You're already signed in as <strong>${esc(me.name)}</strong>. Add a photo for the race scoreboard.</p><form id="photo-form" class="form-stack"><label>Your selfie<input type="file" name="photo" accept="image/*" required></label><label class="check"><input type="checkbox" name="consent" required><span>I agree to show my selfie and name to other Bible Race players on the scoreboard.</span></label><p id="photo-status" class="race-photo-status" role="status" aria-live="polite" hidden></p><button class="primary" type="submit">Save selfie &amp; continue</button></form>`);
+  const form=$('#photo-form'),button=form.querySelector('button[type="submit"]'),status=$('#photo-status');
+  let sending=false;
+  form.onsubmit=async e=>{
+   e.preventDefault();if(sending)return;
+   if(!form.reportValidity())return;
+   sending=true;button.disabled=true;button.textContent='Saving selfie…';status.hidden=false;status.classList.remove('error');status.textContent='Preparing and uploading your selfie…';
+   try{
+    const data=new FormData(form);data.set('consent','true');
+    const result=await sendSelfie('photo',data);
+    if(!result.account?.has_photo)throw Error('The selfie was not saved. Please try again.');
+    me=result.account;
+    if(!form.isConnected)return;
+   }catch(error){
+    status.classList.add('error');status.textContent=error.message||'Could not save your selfie. Please try again.';return;
+   }finally{sending=false;button.disabled=false;button.textContent='Save selfie & continue'}
+   closeModal();
+   // Invoke the chosen action outside the shared run()/busy lock, so invite
+   // lookup and other follow-up requests are not silently dropped.
+   try{await next()}catch(error){notice(error.message||'Could not continue. Please try again.')}
+  };
+ }
  function auth(kind='login',next=()=>home()){
   const registering=kind==='register',recovering=kind==='recover';
-  modal(`<h2>${registering?'Meet your fellow racers':recovering?'Recover your account':'Welcome, racer!'}</h2><p class="muted">${registering?'Create your game name and add a selfie for the scoreboard.':recovering?'Use the recovery code you saved when you registered. A developer can also reset your account.':'Your website or Millionaire session is used automatically when you?re already signed in.'}</p><form id="auth-form" class="form-stack">${!registering&&!recovering&&boot.existing_accounts?'<label>Account type<select name="account_type"><option value="race">Bible Race account</option><option value="website">District website ? Pastor / Overseer / Member</option><option value="millionaire">Heaven?s Millionaire account</option></select></label>':''}<label>${registering||recovering?'Your game name':'Username, game name or Player ID'}<input name="name" required maxlength="${registering||recovering?20:100}" autocomplete="username"></label>${recovering?'<label>Recovery code<input name="recovery_code" required autocomplete="off" maxlength="40"></label>':''}<label>${recovering?'New password':'Password'}<input name="password" type="password" required ${registering||recovering?'minlength="3"':''} maxlength="128" autocomplete="${registering||recovering?'new-password':'current-password'}"><span class="muted">${registering||recovering?'At least 3 characters':'Use the password for the selected account.'}</span></label>${registering?'<label>Your selfie<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="user" required></label><label class="check"><input type="checkbox" name="consent" required><span>I agree to show my selfie and game name to other Bible Race players on the scoreboard.</span></label>':''}<button class="primary" type="submit">${registering?'Create my account':recovering?'Reset password':'Sign in'}</button></form><div class="modal-actions"><button class="quiet" id="auth-switch">${registering||recovering?'I already have an account':'New here? Create an account'}</button>${!registering&&!recovering?'<button class="quiet" id="auth-recover">Forgot password?</button>':''}</div>`);
+  modal(`<h2>${registering?'Meet your fellow racers':recovering?'Recover your account':'Welcome, racer!'}</h2><p class="muted">${registering?'Create your game name and add a selfie for the scoreboard.':recovering?'Use the recovery code you saved when you registered. A developer can also reset your account.':'Your website or Millionaire session is used automatically when you?re already signed in.'}</p><form id="auth-form" class="form-stack">${!registering&&!recovering&&boot.existing_accounts?'<label>Account type<select name="account_type"><option value="race">Bible Race account</option><option value="website">District website ? Pastor / Overseer / Member</option><option value="millionaire">Heaven?s Millionaire account</option></select></label>':''}<label>${registering||recovering?'Your game name':'Username, game name or Player ID'}<input name="name" required maxlength="${registering||recovering?20:100}" autocomplete="username"></label>${recovering?'<label>Recovery code<input name="recovery_code" required autocomplete="off" maxlength="40"></label>':''}<label>${recovering?'New password':'Password'}<input name="password" type="password" required ${registering||recovering?'minlength="3"':''} maxlength="128" autocomplete="${registering||recovering?'new-password':'current-password'}"><span class="muted">${registering||recovering?'At least 3 characters':'Use the password for the selected account.'}</span></label>${registering?'<label>Your selfie<input type="file" name="photo" accept="image/*" required></label><label class="check"><input type="checkbox" name="consent" required><span>I agree to show my selfie and game name to other Bible Race players on the scoreboard.</span></label>':''}<button class="primary" type="submit">${registering?'Create my account':recovering?'Reset password':'Sign in'}</button></form><div class="modal-actions"><button class="quiet" id="auth-switch">${registering||recovering?'I already have an account':'New here? Create an account'}</button>${!registering&&!recovering?'<button class="quiet" id="auth-recover">Forgot password?</button>':''}</div>`);
   $('#auth-switch').onclick=()=>auth(registering||recovering?'login':'register',next);if($('#auth-recover'))$('#auth-recover').onclick=()=>auth('recover',next);
-  $('#auth-form').onsubmit=e=>{e.preventDefault();run(async()=>{const form=new FormData(e.target);if(registering)form.set('consent','true');const result=await request(registering?'register':recovering?'recover':'login',registering?form:Object.fromEntries(form),registering);me=result.account;closeModal();
+  $('#auth-form').onsubmit=e=>{e.preventDefault();run(async()=>{const form=new FormData(e.target);if(registering)form.set('consent','true');const result=registering?await sendSelfie('register',form):await request(recovering?'recover':'login',Object.fromEntries(form));me=result.account;closeModal();
     if(result.recovery_code){recoveryContinue=()=>run(async()=>{await refreshBoot(false);if(state){accept(state,true);connect()}else next()});modal(`<h2>Save your recovery code</h2><p>This code lets you reset a forgotten password. Save it somewhere you can find it.</p><div class="recovery-code">${esc(result.recovery_code)}</div><div class="modal-actions"><button id="copy-recovery">Copy recovery code</button><button class="primary" id="recovery-done">I saved it · Continue</button></div>`);$('#copy-recovery').onclick=()=>copy(result.recovery_code);$('#recovery-done').onclick=()=>{closeModal();const finish=recoveryContinue;recoveryContinue=null;finish()}}
     else{await refreshBoot(false);if(state){accept(state,true);connect()}else next()}
   })};
@@ -70,7 +128,7 @@
  function join(code=invite){
   nav('join');approvedShown='';app.innerHTML=`<section class="panel"><a class="back-link" href="#" data-go="home">Main menu</a><p class="eyebrow">THERE?S ROOM FOR YOU</p><h1>Join a room</h1><p class="muted">Have a room code? Enter it to join directly. Otherwise, find a room below and ask its creator to let you in.</p><form id="room-lookup" class="form-stack"><label>Room code<input name="code" value="${esc(code.toUpperCase())}" required maxlength="6" autocapitalize="characters" autocomplete="off"></label><button class="gold">Join with room code</button></form><div id="join-details"></div><section class="room-browser"><h2>Rooms to join</h2><div id="room-list"><p class="muted">Finding rooms?</p></div></section></section>`;
   $('#room-lookup').onsubmit=e=>{e.preventDefault();run(async()=>{const code=new FormData(e.target).get('code').trim().toUpperCase();showJoinForm(await request('room-preview/'+encodeURIComponent(code)),{code})})};
-  refreshRooms();if(code)$('#room-lookup').requestSubmit();
+  refreshRooms();if(code){const lookupForm=$('#room-lookup');setTimeout(()=>{if(lookupForm.isConnected)lookupForm.requestSubmit()},0)}
  }
  async function copy(value){try{await navigator.clipboard.writeText(value);notice('Copied!')}catch{modal(`<h2>Copy this link</h2><input id="manual-copy" value="${esc(value)}" readonly><p class="muted">Press and hold the link to copy.</p>`);$('#manual-copy').select()}}
  function lobby(){nav('lobby');audio.setMode('menu');const room=state.room;app.innerHTML=`<section class="panel"><div class="lobby-top"><p class="eyebrow">WAITING ROOM</p><button class="quiet" data-action="leave">Leave room</button></div><h1 class="lobby-name" id="lobby-name"></h1><p class="muted" id="lobby-count"></p><div id="lobby-players" class="lobby-players"></div><div id="join-requests"></div><div id="owner-controls"></div><div class="lobby-actions"><button class="primary" id="ready-button"></button><button class="gold" id="start-button" hidden>Start race</button></div><p class="network-label" id="network-label">Connecting</p><section class="chat"><h2>Room chat</h2><div id="chat-log" class="chat-log" role="log" aria-live="polite"></div><form class="chat-form" id="chat-form"><input name="message" aria-label="Message to your room" placeholder="Say hello to your fellow racers…" required maxlength="240" autocomplete="off"><button>Send</button></form></section></section>`;

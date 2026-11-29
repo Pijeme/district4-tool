@@ -344,3 +344,8 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 .race-splash-art-frame .race-splash-art{display:block;width:100%;height:100%;max-height:none;object-fit:cover;object-position:center top;border-radius:0}
 @media(orientation:landscape) and (min-width:720px){.race-splash-art-frame{width:min(52%,195.5svh)}}
 @media(max-width:420px){.race-splash-art-frame{width:min(100%,82.8svh)}}
+
+/* Keep upload status and validation errors inside the dialog's top layer. */
+.race-app .race-photo-status,.race-app .race-modal-notice{margin:0;padding:10px 12px;border-radius:10px;background:#e7f4ff;border:1px solid #4c839f;color:#17394f;font-size:.92rem;line-height:1.4;overflow-wrap:anywhere}
+.race-app .race-photo-status.error,.race-app .race-modal-notice{background:#ffe6dd;border-color:#a94a37;color:#79271b;font-weight:700}
+.race-app .race-modal-notice{margin-top:12px}
