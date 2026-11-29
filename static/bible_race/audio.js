@@ -116,8 +116,21 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  music.addEventListener('error',()=>{musicError='Media error '+(music.error?.code||'unknown');emitState()});
  // Server clock alignment is local and independent of network/gameplay updates.
  setInterval(()=>{if(mode==='race'&&musicAllowed())alignMusic()},1000);
- function file(url){if(!files.has(url)){const pending=fetch(url).then(r=>{if(!r.ok)throw Error('Missing audio');return r.arrayBuffer()});files.set(url,pending);pending.catch(()=>files.delete(url))}return files.get(url)}
- const ready=fetch('/static/bible_race/assets/audio/manifest.json').then(r=>{if(!r.ok)throw Error('Audio manifest unavailable');return r.json()}).then(value=>{
+ async function audioFetch(url,read,timeout=25000){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
+  try{const response=await fetch(url,{signal:controller.signal,cache:'force-cache'});if(!response.ok)throw Error('Missing audio');return await read(response)}finally{clearTimeout(timer)}
+ }
+ function file(url){if(!files.has(url)){const pending=audioFetch(url,r=>r.arrayBuffer());files.set(url,pending);pending.catch(()=>files.delete(url))}return files.get(url)}
+ // Warm complete music files in the HTTP cache while preserving native media
+ // playback and Range requests. Browser cache reuse is not guaranteed.
+ function preloadJobs(){
+  if(!manifest)return [];
+  const effects=[...new Set(Object.values(manifest.effects||{}).map(e=>e.url).filter(Boolean))];
+  const musicUrls=[...new Set(Object.values(manifest.music||{}).map(e=>e.url).filter(Boolean))];
+  return [...effects.map(url=>({label:'Preparing sound effects',run:()=>file(url)})),
+          ...musicUrls.map(url=>({label:'Preparing background music',run:()=>audioFetch(url,r=>r.arrayBuffer(),45000)}))];
+ }
+ const ready=audioFetch('/static/bible_race/assets/audio/manifest.json',r=>r.json()).then(value=>{
   manifest=value;alignMusic();
   for(const name of ['button_click','character_selected','answer_selected','question_appear','timer_urgent','powerup_countdown']){const effect=manifest.effects[name];if(effect)file(effect.url).catch(()=>{})}
   return true;
@@ -145,10 +158,10 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
   }catch{buffers.delete(effect.url)}
  }
  // Activation precedes target handlers, including form submissions on the creator's phone.
- for(const event of ['pointerup','touchend','click'])document.addEventListener(event,()=>{unlock()},{capture:true,passive:true});
- document.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')unlock()},{capture:true});
+ for(const event of ['pointerup','touchend','click'])document.addEventListener(event,()=>{if(!document.body.classList.contains('race-startup'))unlock()},{capture:true,passive:true});
+ document.addEventListener('keydown',e=>{if(!document.body.classList.contains('race-startup')&&(e.key==='Enter'||e.key===' '))unlock()},{capture:true});
  document.addEventListener('visibilitychange',()=>{if(document.hidden){music.pause();stopEffects()}else if(gesture&&ownsAudio)unlock(false);mix()});
  window.addEventListener('pagehide',()=>{music.pause();stopEffects()});
  window.addEventListener('pageshow',()=>{if(gesture&&!document.hidden&&ownsAudio)unlock(false)});
- const api={ready,unlock,play,setMode,settings,save,get enabled(){return (settings.music===0||!music.paused&&!music.error)&&(settings.effects===0||allowed()&&context?.state==='running')&&gesture&&ownsAudio&&!document.hidden&&!settings.muted},get debug(){return{context:context?.state||'not-started',enabled:this.enabled,musicPlaying:!music.paused,musicError,musicTrack:mode==='race'?'race_'+(index+1):'menu',musicPosition:music.currentTime,durations:[...durations],activeEffects:active.size,musicPlayers:document.querySelectorAll('#bible-race-music').length,played:[...played]}}};return api;
+ const api={ready,preloadJobs,unlock,play,setMode,settings,save,get enabled(){return (settings.music===0||!music.paused&&!music.error)&&(settings.effects===0||allowed()&&context?.state==='running')&&gesture&&ownsAudio&&!document.hidden&&!settings.muted},get debug(){return{context:context?.state||'not-started',enabled:this.enabled,musicPlaying:!music.paused,musicError,musicTrack:mode==='race'?'race_'+(index+1):'menu',musicPosition:music.currentTime,durations:[...durations],activeEffects:active.size,musicPlayers:document.querySelectorAll('#bible-race-music').length,played:[...played]}}};return api;
 })();

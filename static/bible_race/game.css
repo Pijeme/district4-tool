@@ -315,3 +315,25 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
  #round-reveal .round-answer-panel h2{font-size:1.15rem}
  #round-reveal .round-answer-panel{padding-top:5px;padding-bottom:5px}
 }
+
+/* Original offline splash art, preserved without stretching or cropping. */
+.race-startup .app-bar{display:none}
+.race-startup #app{min-height:100svh;background:#06273d}
+.race-splash{width:100%;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(8px,2vh,22px);padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:radial-gradient(ellipse at top,#217db0 0%,#0b4264 44%,#06273d 100%);color:#fff;text-align:center}
+.race-splash-art{display:block;width:min(100%,860px);max-height:43svh;object-fit:contain;object-position:center;flex:none;border-radius:16px}
+.race-splash-content{width:min(100%,600px);display:grid;gap:14px}
+.race-fair-play{background:#082b43e8;border:1px solid #cda95c;border-radius:18px;padding:clamp(12px,3vw,22px);box-shadow:0 8px 24px #0003}
+.race-app .race-fair-play h1{font-family:"Bangers",system-ui,sans-serif;font-size:clamp(1.65rem,5vw,2.5rem);letter-spacing:.04em;margin:0 0 8px;color:#ffe27a;text-shadow:1px 2px #081a28}
+.race-fair-play p{font-family:"Comic Neue",system-ui,sans-serif;font-size:clamp(.9rem,2.5vw,1.08rem);line-height:1.35;margin:0 0 8px;color:#fff}
+.race-fair-play .race-fair-reference{color:#ffe27a;font-size:.82rem;font-weight:700;margin:0}
+.race-loading{display:grid;gap:8px;background:#082b43;border-radius:16px;border:1px solid #417e9a;padding:14px;text-align:left}
+.race-loading-heading{display:flex;justify-content:space-between;gap:8px;font-size:.9rem;font-weight:800;color:#ffe27a}
+.race-loading progress{appearance:none;-webkit-appearance:none;display:block;width:100%;height:16px;border:1px solid #92b6c3;border-radius:20px;overflow:hidden;background:#031b2b;color:#96de58}
+.race-loading progress::-webkit-progress-bar{background:#031b2b}
+.race-loading progress::-webkit-progress-value{background:linear-gradient(90deg,#52a733,#b5ec62);border-radius:20px}
+.race-loading progress::-moz-progress-bar{background:linear-gradient(90deg,#52a733,#b5ec62);border-radius:20px}
+.race-loading #loading-detail{color:#e4f5ff;font-size:.85rem;min-height:1.4em;margin:0;line-height:1.4}
+.race-app .race-loading #load-enter{min-height:48px;font-size:1.1rem;color:#183418}
+.race-app .race-loading #load-retry{color:#e4f5ff}
+@media(orientation:landscape) and (min-width:720px){.race-splash{flex-direction:row;gap:24px}.race-splash-art{width:52%;max-height:85svh}.race-splash-content{width:44%;max-width:560px}}
+@media(max-width:420px){.race-splash-art{max-height:36svh}.race-splash-content{gap:10px}.race-fair-play{padding:12px}.race-fair-play p{font-size:.93rem}}

@@ -21,7 +21,7 @@
   if(data!==undefined){options.method='POST';options.headers={'X-CSRF-Token':csrf};if(form)options.body=data;else{options.headers['Content-Type']='application/json';options.body=JSON.stringify(data)}}
   const response=await fetch(API+path,options);const result=await response.json().catch(()=>({error:'The server could not complete that request.'}));
   if(result.csrf)csrf=result.csrf;
-  if(!response.ok||!result.ok){if(response.status===401){me=null;disconnect();state=null;lastVersion=-1;home()}const error=Error(result.error||'Please try again.');error.status=response.status;throw error}
+  if(!response.ok||!result.ok){if(response.status===401){me=null;disconnect();state=null;lastVersion=-1;if(!document.body.classList.contains('race-startup'))home()}const error=Error(result.error||'Please try again.');error.status=response.status;throw error}
   if(result.state?.server_time)sync(result.state.server_time,sent);
   lastOnline=performance.now();return result;
  }
@@ -152,9 +152,73 @@
  function connect(){if(socket||!state)return;socket=io(NS(),{path:'/bible-race-socket',auth:{csrf},transports:['websocket','polling'],reconnection:true,reconnectionDelay:750});socket.on('removed',()=>{state=null;lastVersion=-1;disconnect();home();notice('The room creator started with ready players. You can join another room.')});socket.on('state',data=>{lastOnline=performance.now();$('#connection').hidden=true;accept(data)});socket.on('connect',()=>{network='Connected · Checking connection';lastOnline=performance.now();$('#connection').hidden=true;heartbeat()});socket.on('disconnect',()=>{network='Reconnecting…';$('#connection').hidden=false;if(view==='race')renderAnswers();if(view==='lobby')updateLobby()});socket.on('connect_error',()=>{network='Using fallback connection';$('#connection').hidden=performance.now()-lastOnline<6000});}
  const NS=()=>'/bible-race';
  function heartbeat(){if(!socket?.connected)return;const sent=performance.now();socket.timeout(5000).emit('heartbeat',(err,data)=>{if(err||!data?.ok)return;sync(data.server_time,sent);lastOnline=performance.now();const ms=Math.round(performance.now()-sent);network=ms>1000?`Connection is slow · ${ms} ms`:`Connected · ${ms} ms`;if(view==='lobby'&&$('#network-label'))$('#network-label').textContent=network})}
- async function poll(){if(!state||polling||document.hidden)return;polling=true;try{const result=await request('state');accept(result.state);$('#connection').hidden=true;if(!socket)connect()}catch(e){if(e.status===404){state=null;lastVersion=-1;disconnect();home();notice('That waiting room has ended. You can create or join another.')}else if(me)$('#connection').hidden=false}finally{polling=false}}
+ async function poll(){if(document.body.classList.contains('race-startup')||!state||polling||document.hidden)return;polling=true;try{const result=await request('state');accept(result.state);$('#connection').hidden=true;if(!socket)connect()}catch(e){if(e.status===404){state=null;lastVersion=-1;disconnect();home();notice('That waiting room has ended. You can create or join another.')}else if(me)$('#connection').hidden=false}finally{polling=false}}
  async function refreshBoot(render=true){const result=await request('bootstrap');boot=result;me=result.account;state=result.state;if(render){if(state){accept(state,true);connect()}else home()}return result}
- async function load(){const progress=$('#loading-progress'),detail=$('#loading-detail');let complete=0;const images=[ASSETS+'ui/home_portrait.webp',...envs.map(e=>ASSETS+'backgrounds/'+e.file),...['lion','donkey','eagle','lamb','dove','camel','deer','ant'].map(c=>sprite({character:c}))];const total=images.length+3;const step=label=>{complete++;if(progress){progress.max=total;progress.value=complete}if(detail)detail.textContent=label};try{const result=await refreshBoot(false);step('Player session ready');await Promise.all(images.map(src=>new Promise((resolve,reject)=>{const image=new Image();image.onload=()=>{step('Artwork ready');resolve()};image.onerror=()=>reject(Error('Could not load the game artwork.'));image.src=src})));await audio.ready.catch(()=>notice('Sound could not load. You can still play.'));step('Audio prepared');await fetch('/static/bible_race/assets/manifest.json').then(r=>{if(!r.ok)throw Error('Asset manifest unavailable');return r.json()}).then(value=>boot.assetManifest=value);step('Ready to race');if(state){accept(state,true);connect()}else if(invite)needsAccount(()=>join(invite));else home();if('serviceWorker'in navigator)navigator.serviceWorker.register('/bible-games/race/sw.js',{scope:'/bible-games/race'}).catch(()=>{})}catch(e){if(detail)detail.textContent=e.message;$('#load-retry').hidden=false;$('#load-retry').onclick=()=>location.reload()}}
+ // Bounded cache warming avoids holding dozens of decoded full-size sprites in RAM.
+ async function warmAsset(url,read=r=>r.arrayBuffer(),timeout=25000){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
+  try{const response=await fetch(url,{cache:'force-cache',signal:controller.signal});if(!response.ok)throw Error('Asset unavailable');return await read(response)}finally{clearTimeout(timer)}
+ }
+ async function preloadQueue(jobs,onProgress=()=>{}){
+  let cursor=0,failed=0,done=0;
+  await Promise.all(Array.from({length:Math.min(4,jobs.length)},async()=>{
+   while(cursor<jobs.length){const job=jobs[cursor++];try{await job.run()}catch{failed++}done++;onProgress(done,jobs.length,job.label,failed)}
+  }));
+  return failed;
+ }
+ function startupJobs(assetManifest){
+  const urls=new Set([ASSETS+'ui/home_portrait.webp',ASSETS+'ui/home_screen.webp',...envs.map(e=>ASSETS+'backgrounds/'+e.file)]);
+  for(const poses of Object.values(assetManifest.characters||{}))for(const pose of Object.values(poses))if(pose?.url)urls.add(pose.url);
+  for(const name of ['freeze','backward','shield'])for(const kind of ['icons','cards'])urls.add(ASSETS+'powerups/'+kind+'/'+name+(kind==='icons'?'_icon':'_card')+'.webp');
+  for(const name of ['Bangers-Regular.ttf','ComicNeue-Regular.ttf','ComicNeue-Bold.ttf'])urls.add('/static/bible_race/fonts/'+name);
+  return [...[...urls].map(url=>({label:url.includes('/characters/')?'Preparing characters':url.includes('/backgrounds/')?'Preparing race maps':url.includes('/powerups/')?'Preparing power-ups':'Preparing game artwork',run:()=>warmAsset(url)})),...audio.preloadJobs()];
+ }
+ async function load(){
+  const progress=$('#loading-progress'),detail=$('#loading-detail'),percent=$('#loading-percent'),enter=$('#load-enter'),retry=$('#load-retry');
+  const update=(value,label)=>{progress.value=value;percent.textContent=value+'%';detail.textContent=label};
+  let entered=false;
+  retry.onclick=()=>location.reload();
+  try{
+   update(0,'Connecting to Bible Race…');
+   await refreshBoot(false);
+   update(8,'Preparing game resources…');
+   if('serviceWorker'in navigator)navigator.serviceWorker.register('/bible-games/race/sw.js',{scope:'/bible-games/race'}).catch(()=>{});
+   const reconnect=state?.room?.status==='playing';
+   // A reconnect must not wait for music or a full sprite download.
+   const manifestTask=warmAsset(ASSETS+'manifest.json',r=>r.json()).then(value=>{boot.assetManifest=value;return value});
+   const audioTask=audio.ready.catch(()=>false);
+   if(reconnect){
+    await manifestTask;
+    // The audio manifest normally resolves before the artwork manifest. If
+    // not, allow entry immediately and retry sound on the next gesture.
+    update(100,'Your race is in progress. Rejoin now.');
+    enter.textContent='Rejoin Race';
+    Promise.all([manifestTask,audioTask]).then(([assets])=>preloadQueue(startupJobs(assets))).catch(()=>{});
+   }else{
+    const [assets,audioReady]=await Promise.all([manifestTask,audioTask]);
+    const jobs=startupJobs(assets);
+    update(12,'Loading game artwork and audio…');
+    const failed=await preloadQueue(jobs,(done,total,label)=>update(12+Math.floor(done/Math.max(1,total)*86),label+' ('+done+'/'+total+')'));
+    update(100,failed||!audioReady?'Ready to play. Some assets will load when needed.':'All resources prepared. Your adventure awaits!');
+    if(failed||!audioReady)retry.hidden=false;
+   }
+   enter.hidden=false;
+   enter.onclick=event=>{
+    event.stopPropagation();if(entered)return;entered=true;enter.disabled=true;
+    // Select the correct music before the explicit gesture expires.
+    const match=state?.room?.status==='playing'?state.room.match:null;
+    if(match)audio.setMode('race',{id:match.id,startedAt:match.started_at,now});
+    else audio.setMode('menu');
+    document.body.classList.remove('race-startup');
+    // Do not await autoplay permission, Web Audio resume or network requests.
+    // The button click itself is the required Safari user activation.
+    audio.unlock().then(()=>audio.play('loading_complete')).catch(()=>{});
+    if(state){accept(state,true);connect();poll()}else if(invite)needsAccount(()=>join(invite));else home();
+    if(app.querySelector('#race-splash'))home();
+    app.focus({preventScroll:true});
+   };
+  }catch(error){detail.textContent=error.message||'Could not prepare Bible Race. Please retry.';retry.hidden=false}
+ }
  document.addEventListener('click',e=>{const button=e.target.closest('button,a[data-go]');if(button&&!button.hasAttribute('data-answer')&&!button.hasAttribute('data-character')&&button.id!=='enable-audio')audio.play('button_click');const go=e.target.closest('[data-go]')?.dataset.go;if(go){e.preventDefault();if(go==='home')home();else if(go==='return'&&state)accept(state,true);else if(go==='rules')rules();else if(go==='settings')settings();else if(go==='login')auth();else if(go==='logout')run(async()=>{await request('logout',{});me=null;state=null;lastVersion=-1;disconnect();home()});else if(go==='create')needsAccount(create);else if(go==='join')needsAccount(()=>join());else if(go==='scores')needsAccount(()=>run(scores));else if(go==='admin')run(admin)}const action=e.target.closest('[data-action]')?.dataset.action;if(action){if(action==='leave'){modal(`<h2>Leave ${state?.room.status==='playing'?'the race':'this room'}?</h2><p>${state?.room.status==='playing'?'The race continues for everyone else. Your racer stays reserved, and you can reconnect until the match ends.':'You can join again using the room link.'}</p><button class="danger wide" id="confirm-leave">Leave</button>`);$('#confirm-leave').onclick=()=>{closeModal();act('leave')}}else act(action)}});
  $('#settings-open').onclick=settings;$('#modal-close').onclick=()=>{closeModal();if(recoveryContinue){const finish=recoveryContinue;recoveryContinue=null;finish()}};
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){heartbeat();poll()}});window.addEventListener('resize',()=>{layoutTrack();fitRoundCelebration()});window.addEventListener('offline',()=>{if(state){$('#connection').hidden=false;if(view==='race')renderAnswers()}});window.addEventListener('online',()=>{heartbeat();poll()});setInterval(updateClocks,200);setInterval(heartbeat,10000);setInterval(refreshRooms,3000);setInterval(()=>{if(!socket?.connected||view==='lobby'||view==='results')poll()},3000);setInterval(()=>{if(view==='race'&&!isOnline()){renderAnswers();$('#connection').hidden=false}},1000);load();
