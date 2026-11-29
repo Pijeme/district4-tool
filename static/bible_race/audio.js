@@ -15,7 +15,7 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  const ios=/iPad|iPhone|iPod/.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  let nativePreferred=false,effectError='',effectBackend='none';
  // A short silent PCM WAV primes reusable media elements without an audible sound.
- const silentWav='data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQQAAACAgICA';
+ const silentWav='data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
  const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('bible-race-online-sound'):null;
  const emitState=()=>document.dispatchEvent(new CustomEvent('bible-race-audio-state'));
  function stopEffects(){for(const item of [...active])try{item.source.stop()}catch{};for(const slot of nativePool)if(slot.finish)slot.finish(true)}
@@ -82,15 +82,18 @@ window.BibleRaceAudio=window.BibleRaceAudio||(()=>{
  }
  music.addEventListener('ended',()=>{if(mode==='race'){index=(index+1)%3;setMode(mode)}});
  function primeNative(){
-  while(nativePool.length<4){const audio=new Audio();audio.preload='auto';audio.hidden=true;audio.setAttribute('playsinline','');document.body.append(audio);nativePool.push({audio,primed:false,priming:false,finish:null,volume:.55})}
-  for(const slot of nativePool){if(slot.primed||slot.priming||slot.finish)continue;slot.priming=true;slot.audio.src=silentWav;slot.audio.muted=false;slot.audio.volume=1;
-   try{Promise.resolve(slot.audio.play()).then(()=>{slot.primed=true;slot.audio.pause()}).catch(e=>{effectError='Effect activation: '+(e.name||'failed')}).finally(()=>{slot.priming=false})}catch(e){slot.priming=false;effectError='Effect activation: '+(e.name||'failed')}
+  while(nativePool.length<4){const audio=new Audio();audio.preload='auto';audio.hidden=true;audio.setAttribute('playsinline','');document.body.append(audio);nativePool.push({audio,primed:false,priming:null,finish:null,volume:.55})}
+  for(const slot of nativePool){if(slot.primed||slot.priming||slot.finish)continue;slot.audio.src=silentWav;slot.audio.muted=false;slot.audio.volume=1;
+   try{slot.priming=Promise.resolve(slot.audio.play()).then(()=>{slot.primed=true;slot.audio.pause()}).catch(e=>{effectError='Effect activation: '+(e.name||'failed')}).finally(()=>{slot.priming=null})}catch(e){slot.priming=null;effectError='Effect activation: '+(e.name||'failed')}
   }
  }
  function recordEffect(name,key,effect,backend){effectBackend=backend;effectError='';played.push({name,key:key||null,at:performance.now(),backend});if(played.length>300)played.shift();if(settings.vibration&&effect.priority>=3&&navigator.vibrate)navigator.vibrate(25)}
  async function nativeEffect(effect,name,key,at){
   if(!allowed()||performance.now()-at>2000||active.size+nativePool.filter(s=>s.finish).length>=4)return false;
-  const slot=nativePool.find(s=>s.primed&&!s.priming&&!s.finish);if(!slot){effectError='No activated media effect player';return false}
+  let slot=nativePool.find(s=>s.primed&&!s.priming&&!s.finish);
+  if(!slot){const pending=nativePool.filter(s=>s.priming).map(s=>s.priming);if(pending.length)await Promise.race([Promise.all(pending),new Promise(resolve=>setTimeout(resolve,300))]);slot=nativePool.find(s=>s.primed&&!s.priming&&!s.finish)}
+  if(!allowed()||performance.now()-at>2000||active.size+nativePool.filter(s=>s.finish).length>=4)return false;
+  if(!slot){effectError='No activated media effect player';return false}
   const audio=slot.audio,duck=effect.priority>=3;slot.volume=effect.volume??.55;if(duck)ducked++;
   const finish=(stop=false)=>{if(slot.finish!==finish)return;slot.finish=null;audio.onended=null;audio.onerror=null;if(stop)audio.pause();if(duck)ducked=Math.max(0,ducked-1);mix()};slot.finish=finish;
   audio.onended=()=>finish();audio.onerror=()=>{effectError='Effect media error '+(audio.error?.code||'unknown');finish(true)};
