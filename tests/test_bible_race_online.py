@@ -195,6 +195,28 @@ class OnlineTests(unittest.TestCase):
         self.assertFalse(peers[1].is_connected('/bible-race'))
         peers[0].disconnect(namespace='/bible-race')
 
+    def test_http_fallback_publishes_phase_changes_and_preserves_player(self):
+        clients,key,e=self.start()
+        sio=self.app.extensions['bible_race_socketio']
+        host=sio.test_client(self.app,namespace='/bible-race',auth={'csrf':clients[0].csrf},flask_test_client=clients[0])
+        guest=sio.test_client(self.app,namespace='/bible-race',auth={'csrf':clients[1].csrf},flask_test_client=clients[1])
+        self.assertTrue(host.is_connected('/bible-race'))
+        self.assertTrue(guest.is_connected('/bible-race'))
+        host.get_received('/bible-race')
+        guest.disconnect(namespace='/bible-race')
+        self.assertTrue(e.room['players'][1]['connected'])
+        self.clock=e.match['phase_deadline']
+        response=clients[1].get(BASE+'state')
+        self.assertEqual(response.status_code,200,response.json)
+        self.assertEqual(response.json['state']['room']['match']['phase'],'effects')
+        packets=host.get_received('/bible-race')
+        self.assertTrue(any(p['name']=='state' and p['args'][0]['room']['match']['phase']=='effects' for p in packets))
+        self.rt.touch(key,e,e.room['players'][0])
+        self.clock+=36
+        self.rt.advance()
+        self.assertFalse(e.room['players'][1]['connected'])
+        host.disconnect(namespace='/bible-race')
+
     def test_timeout_and_idle_cleanup(self):
         clients,key,e=self.start()
         self.clock=e.match['deadline'];e.tick()

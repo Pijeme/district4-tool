@@ -429,3 +429,14 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 @media(max-height:500px){.race-app .frozen-answer-panel{flex-direction:row;min-height:95px;padding:5px 8px}.race-app .frozen-answer-hero{height:80px;width:100px}}
 /* The reveal countdown stays above the celebration overlay without taking up space. */
 .race-app .race-stage .map-phase-clock{z-index:32}
+
+/* Preserve a real answer-area panel during power-up selection instead of
+   letting the road expand through the space normally used by four answers. */
+.race-app .race-screen[data-phase="powerups"] .race-stage{flex:0 0 auto}
+.race-app .race-screen[data-phase="powerups"] .answers{flex:1 0 auto;min-height:clamp(218px,29svh,285px);grid-template-columns:minmax(0,1fr);align-items:stretch;padding:8px}
+.race-app .race-screen[data-phase="powerups"] .power-phase-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;width:100%;min-width:0;padding:16px 14px;border:2px solid #17415b;border-radius:14px;background:linear-gradient(135deg,#fffdf0,#ffe5a1);text-align:center}
+.race-app .power-phase-panel h2{font-family:"Bangers",cursive;font-weight:400;font-size:clamp(1.5rem,5vw,2.1rem);letter-spacing:.035em;margin:0;color:#17415b}
+.race-app .power-phase-panel .power-phase-message{font-size:clamp(1rem,3.6vw,1.2rem);margin:0}
+.race-app .power-phase-panel .power-phase-help{margin:0}
+@media(min-width:720px) and (orientation:landscape){.race-app .race-screen[data-phase="powerups"] .answers{min-height:150px}}
+@media(max-height:500px){.race-app .race-screen[data-phase="powerups"] .answers{min-height:115px}.race-app .race-screen[data-phase="powerups"] .power-phase-panel{gap:3px;padding:6px}.race-app .power-phase-panel h2{font-size:1.25rem}}

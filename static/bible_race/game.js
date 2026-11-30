@@ -11,6 +11,8 @@
  const zoneFor=level=>envs.findIndex(e=>level>=e.min&&level<=e.max);
  let boot,csrf='',me=null,state=null,socket=null,view='',busy=false,selected='lion',targetPower=null,basePerf=0,baseServer=0,noticeTimer,phaseKey='',tickKey='',polling=false,lastVersion=-1,lastMatch='',network='Connecting',invite=new URL(location.href).searchParams.get('room')||'',lastOnline=performance.now(),recoveryContinue=null;
  const seenEffects=new Set();
+ let lastSocketOk=-Infinity,lastPollStarted=-Infinity,heartbeatPending=false,connectionOnline=true;
+ const ONLINE_GRACE=12000,SOCKET_GRACE=12000;
  let powerPending=null,powerError='',powerRound='',railKey='',toastRound='';
  const shownPowerToasts=new Set();
  const powerTypes=['freeze','backward','shield'];
@@ -27,7 +29,7 @@
   if(result.csrf)csrf=result.csrf;
   if(!response.ok||!result.ok){if(response.status===413)throw Error('The photo is too large. Choose a smaller photo and try again.');if(response.status===401){me=null;disconnect();state=null;lastVersion=-1;if(!document.body.classList.contains('race-startup'))home()}const error=Error(result.error||'Please try again.');error.status=response.status;throw error}
   if(result.state?.server_time)sync(result.state.server_time,sent);
-  lastOnline=performance.now();return result;
+  markOnline();return result;
  }
  async function run(fn){if(busy)return;busy=true;try{await fn()}catch(e){notice(e.message)}finally{busy=false}}
  function nav(name){document.body.classList.remove('under-freeze');view=name;app.scrollTop=0;window.scrollTo(0,0)}
@@ -254,7 +256,7 @@
  }
  function powerPrompt(m,p,players){
   const name=id=>players.find(o=>o.id===id)?.nickname||'an opponent';
-  if(!isOnline())return {kind:'danger',text:'Reconnecting… Power-ups are disabled.'};
+  if(!isOnline())return {kind:'danger',text:'Reconnecting… Power-ups are temporarily disabled.'};
   if(powerError)return {kind:'danger',text:powerError};
   if(p.choice&&p.choice.type!=='skip')return {kind:'success',text:p.choice.type==='shield'?'Shield selected · activates when timer ends':powerName(p.choice.type)+' selected · '+name(p.choice.target)};
   if(powerPending)return {kind:'info',text:'Sending '+powerName(powerPending.type)+'…'};
@@ -297,6 +299,7 @@
  }
  function updateRace(force=false){
   const room=state.room,m=room.match,p=state.me,key=m.id+':'+m.round_id+':'+m.phase;
+  $('.race-screen').dataset.phase=m.phase;
   resetPowerRound(m);
   document.body.classList.toggle('under-freeze',p.frozen&&['effects','question'].includes(m.phase));
   audio.setMode('race',{id:m.id,startedAt:m.started_at,now});$('#level-hud').textContent=`Level ${p.level} / 20`;
@@ -341,7 +344,7 @@
    const prompt=power?powerPrompt(m,p,state.room.players):{kind:'info',text:'Get ready for your question…'};
    if(container.dataset.phase!==m.phase){
     container.dataset.phase=m.phase;
-    container.innerHTML=`<section class="power-phase-panel"><p class="power-phase-message" id="power-phase-message"></p><p class="power-phase-help">Choose one power-up, or save it for later.</p></section>`;
+    container.innerHTML=`<section class="power-phase-panel"><h2>POWER-UP TIME!</h2><p class="power-phase-message" id="power-phase-message"></p><p class="power-phase-help">Choose one power-up, or save it for later.</p><p class="power-phase-help">Your selection takes effect when the countdown ends.</p></section>`;
    }
    const message=$('#power-phase-message');if(message.textContent!==prompt.text)message.textContent=prompt.text;
    message.className='power-phase-message '+prompt.kind;
@@ -380,13 +383,60 @@
  function settings(){const s=audio.settings;modal(`<h2>Sound & settings</h2><p class="muted">Settings affect this phone. The multiplayer clock keeps running. On iPhone, use the hardware volume buttons if background music volume does not respond; setting music to zero turns it off.</p><div class="settings-grid">${['master','music','effects'].map(k=>`<label>${{master:'Master volume',music:'Background music',effects:'Sound effects'}[k]}<input type="range" data-setting="${k}" min="0" max="1" step=".05" value="${s[k]}"></label>`).join('')}${[['muted','Mute all sounds'],['ticking','Countdown sounds'],['reduced','Reduce motion'],['vibration','Vibration (where available)']].map(([k,label])=>`<label class="check"><input type="checkbox" data-setting="${k}" ${s[k]?'checked':''}>${label}</label>`).join('')}<button id="enable-audio">${audio.enabled?'Sound is enabled':'Enable sound on this phone'}</button>${state?.room.is_owner&&state?.room.status==='playing'?'<button class="danger" id="end-race">End this race</button>':''}${boot?.developer?'<hr><h3>Administrator</h3><button class="danger" id="reset-game">Reset Bible Race records</button><p class="muted">Clear question history and scores. Accounts and selfies are kept.</p>':''}</div>`);document.querySelectorAll('[data-setting]').forEach(input=>input.oninput=()=>{s[input.dataset.setting]=input.type==='checkbox'?input.checked:Number(input.value);audio.save()});$('#enable-audio').onclick=async()=>{const enabled=await audio.unlock();if(enabled)audio.play('button_click');if($('#enable-audio'))$('#enable-audio').textContent=enabled?'Sound is enabled':'Tap again to enable sound'};if($('#reset-game'))$('#reset-game').onclick=resetGame;document.addEventListener('bible-race-audio-state',()=>{if($('#enable-audio'))$('#enable-audio').textContent=audio.enabled?'Sound is enabled':'Enable sound on this phone'},{once:true});if($('#end-race'))$('#end-race').onclick=()=>{modal('<h2>End this race?</h2><p>The server will finalize accepted answers and save the results for everyone.</p><button id="confirm-end" class="danger wide">End race & show results</button>');$('#confirm-end').onclick=()=>{closeModal();act('end_match')}}}
  function resetGame(){modal('<h2>Reset Bible Race?</h2><p>This clears all Bible Race scores and played-question history. Accounts, selfies and Millionaire records are kept. Active races must finish first.</p><form id="reset-game-form" class="form-stack"><label>Type RESET to confirm<input name="confirm" required pattern="RESET" autocomplete="off" autocapitalize="characters"></label><button class="danger">Clear question history & scores</button></form>');$('#reset-game-form').onsubmit=e=>{e.preventDefault();run(async()=>{const result=await request('admin/reset-game',Object.fromEntries(new FormData(e.target)));closeModal();await refreshBoot();notice(result.message)})}}
  async function admin(){const data=await request('admin');nav('admin');app.innerHTML=`<section class="panel"><a class="back-link" href="#" data-go="home">Main menu</a><h1>Game accounts</h1><p class="muted">Passwords are stored as hashes. Reset an account to issue a new temporary password and recovery code.</p><div class="score-list">${data.accounts.map(a=>`<div class="score-row"><div><strong>${esc(a.name)}</strong><p>${new Date(a.created_at*1000).toLocaleDateString()}</p></div>${a.shared_key?'<span class="muted">Existing account</span>':`<button data-reset="${a.id}">Reset</button>`}</div>`).join('')}</div></section>`;document.querySelectorAll('[data-reset]').forEach(b=>b.onclick=()=>{modal('<h2>Reset this game account?</h2><p>The player will need the new password to sign in again.</p><button class="danger wide" id="confirm-reset">Reset account</button>');$('#confirm-reset').onclick=()=>run(async()=>{const result=await request('admin/reset',{id:b.dataset.reset});modal(`<h2>New account credentials</h2><p>Share these directly with the account owner.</p><p>Temporary password: <strong>${esc(result.temporary_password)}</strong></p><p>Recovery code: <strong>${esc(result.recovery_code)}</strong></p>`)})})}
- function isOnline(){return navigator.onLine!==false&&(socket?.connected||performance.now()-lastOnline<6000)}
+ function socketHealthy(){return !!socket?.connected&&performance.now()-lastSocketOk<SOCKET_GRACE}
+ function isOnline(){return navigator.onLine!==false&&performance.now()-lastOnline<ONLINE_GRACE}
+ function updateConnection(){
+  const online=isOnline(),banner=$('#connection');
+  if(banner)banner.hidden=!state||online;
+  if(state&&view==='lobby'&&$('#network-label'))$('#network-label').textContent=online?(socketHealthy()?network:'Connected · HTTP fallback'):'Reconnecting…';
+  if(connectionOnline!==online){connectionOnline=online;if(view==='race'&&state?.room?.match){renderPowerControls();renderAnswers()}}
+ }
+ function markOnline(socketMessage=false){lastOnline=performance.now();if(socketMessage)lastSocketOk=lastOnline;updateConnection()}
  function accept(next,force=false){if(!next?.room)return;if(next.room.match?.id!==state?.room.match?.id||next.room.id!==state?.room.id)lastVersion=-1;if(next.version<lastVersion&&!force)return;lastVersion=next.version;state=next;sync(next.server_time);me=me||boot?.account;const status=next.room.status;if(view==='scores'||view==='admin'){if(!force)return}if(status==='lobby'){if(view!=='lobby')lobby();else updateLobby()}else if(status==='finished'){if(view!=='results'||force)results()}else if(status==='playing'){if(view!=='race')race();else updateRace(force)}}
- function disconnect(){if(socket){socket.removeAllListeners();socket.disconnect();socket=null}$('#connection').hidden=true}
- function connect(){if(socket||!state)return;socket=io(NS(),{path:'/bible-race-socket',auth:{csrf},transports:['websocket','polling'],reconnection:true,reconnectionDelay:750});socket.on('removed',()=>{state=null;lastVersion=-1;disconnect();home();notice('The room creator started with ready players. You can join another room.')});socket.on('state',data=>{lastOnline=performance.now();$('#connection').hidden=true;accept(data)});socket.on('connect',()=>{network='Connected · Checking connection';lastOnline=performance.now();$('#connection').hidden=true;heartbeat()});socket.on('disconnect',()=>{network='Reconnecting…';$('#connection').hidden=false;if(view==='race'){renderPowerControls();renderAnswers()}if(view==='lobby')updateLobby()});socket.on('connect_error',()=>{network='Using fallback connection';$('#connection').hidden=performance.now()-lastOnline<6000});}
+ function disconnect(){if(socket){socket.removeAllListeners();socket.disconnect();socket=null}lastSocketOk=-Infinity;heartbeatPending=false;lastPollStarted=-Infinity;$('#connection').hidden=true}
+ function connect(){
+  if(socket||!state||typeof io!=='function')return;
+  const peer=io(NS(),{path:'/bible-race-socket',auth:{csrf},transports:['polling','websocket'],reconnection:true,reconnectionDelay:1000,reconnectionDelayMax:8000,timeout:7000});
+  socket=peer;
+  peer.on('removed',()=>{if(socket!==peer)return;state=null;lastVersion=-1;disconnect();home();notice('The room creator started with ready players. You can join another room.')});
+  peer.on('state',data=>{if(socket!==peer||!state)return;network='Connected · Live';markOnline(true);accept(data)});
+  peer.on('connect',()=>{if(socket!==peer)return;network='Connected · Live';markOnline(true);heartbeat();poll()});
+  peer.on('disconnect',()=>{if(socket!==peer)return;lastSocketOk=-Infinity;heartbeatPending=false;updateConnection();poll()});
+  peer.on('connect_error',()=>{if(socket!==peer)return;lastSocketOk=-Infinity;updateConnection();poll()});
+ }
  const NS=()=>'/bible-race';
- function heartbeat(){if(!socket?.connected)return;const sent=performance.now();socket.timeout(5000).emit('heartbeat',(err,data)=>{if(err||!data?.ok)return;sync(data.server_time,sent);lastOnline=performance.now();const ms=Math.round(performance.now()-sent);network=ms>1000?`Connection is slow · ${ms} ms`:`Connected · ${ms} ms`;if(view==='lobby'&&$('#network-label'))$('#network-label').textContent=network})}
- async function poll(){if(document.body.classList.contains('race-startup')||!state||polling||document.hidden)return;polling=true;try{const result=await request('state');accept(result.state);$('#connection').hidden=true;if(!socket)connect()}catch(e){if(e.status===404){state=null;lastVersion=-1;disconnect();home();notice('That waiting room has ended. You can create or join another.')}else if(me)$('#connection').hidden=false}finally{polling=false}}
+ function heartbeat(){
+  if(!socket?.connected||heartbeatPending||document.hidden)return;
+  const peer=socket,sent=performance.now();heartbeatPending=true;
+  peer.timeout(4000).emit('heartbeat',(err,data)=>{
+   if(socket!==peer)return;heartbeatPending=false;
+   if(err||!data?.ok){lastSocketOk=-Infinity;updateConnection();poll();return}
+   sync(data.server_time,sent);const ms=Math.round(performance.now()-sent);network=ms>1000?`Connection is slow · ${ms} ms`:`Connected · ${ms} ms`;markOnline(true);
+  })
+ }
+ async function poll(){
+  if(document.body.classList.contains('race-startup')||!state||polling||document.hidden||navigator.onLine===false)return;
+  const roomId=state.room.id;
+  polling=true;lastPollStarted=performance.now();
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
+  try{
+   const result=await request('state',undefined,false,controller.signal);
+   if(!state||state.room.id!==roomId)return;
+   accept(result.state);updateConnection();if(!socket)connect();
+  }catch(e){
+   if(state?.room.id!==roomId)return;
+   if(e.status===404){state=null;lastVersion=-1;disconnect();home();notice('That waiting room has ended. You can create or join another.')}
+   else updateConnection();
+  }finally{clearTimeout(timer);polling=false}
+ }
+ function connectionWatchdog(){
+  if(!state||document.hidden||document.body.classList.contains('race-startup'))return;
+  updateConnection();
+  // HTTP snapshots keep play alive even when the transport reconnects.
+  // A slower safety poll also catches a missed WebSocket phase transition.
+  const interval=socketHealthy()?4000:1000;
+  if(performance.now()-lastPollStarted>=interval)poll();
+ }
  async function refreshBoot(render=true){const result=await request('bootstrap');boot=result;me=result.account;state=result.state;if(render){if(state){accept(state,true);connect()}else home()}return result}
  // Bounded cache warming avoids holding dozens of decoded full-size sprites in RAM.
  async function warmAsset(url,read=r=>r.arrayBuffer(),timeout=25000){
@@ -455,5 +505,5 @@
  }
  document.addEventListener('click',e=>{const button=e.target.closest('button,a[data-go]');if(button&&!button.hasAttribute('data-answer')&&!button.hasAttribute('data-character')&&button.id!=='enable-audio')audio.play('button_click');const go=e.target.closest('[data-go]')?.dataset.go;if(go){e.preventDefault();if(go==='home')home();else if(go==='return'&&state)accept(state,true);else if(go==='rules')rules();else if(go==='settings')settings();else if(go==='login')auth();else if(go==='logout')run(async()=>{await request('logout',{});me=null;state=null;lastVersion=-1;disconnect();home()});else if(go==='create')needsAccount(create);else if(go==='join')needsAccount(()=>join());else if(go==='scores')needsAccount(()=>run(scores));else if(go==='admin')run(admin)}const action=e.target.closest('[data-action]')?.dataset.action;if(action){if(action==='leave'){modal(`<h2>Leave ${state?.room.status==='playing'?'the race':'this room'}?</h2><p>${state?.room.status==='playing'?'The race continues for everyone else. Your racer stays reserved, and you can reconnect until the match ends.':'You can join again using the room link.'}</p><button class="danger wide" id="confirm-leave">Leave</button>`);$('#confirm-leave').onclick=()=>{closeModal();act('leave')}}else act(action)}});
  $('#settings-open').onclick=settings;$('#modal-close').onclick=()=>{closeModal();if(recoveryContinue){const finish=recoveryContinue;recoveryContinue=null;finish()}};
- document.addEventListener('visibilitychange',()=>{if(!document.hidden){heartbeat();poll()}});window.addEventListener('resize',()=>{layoutTrack();fitRoundCelebration()});window.addEventListener('offline',()=>{if(state){$('#connection').hidden=false;if(view==='race'){renderPowerControls();renderAnswers()}}});window.addEventListener('online',()=>{heartbeat();poll()});setInterval(updateClocks,200);setInterval(heartbeat,10000);setInterval(refreshRooms,3000);setInterval(()=>{if(!socket?.connected||view==='lobby'||view==='results')poll()},3000);setInterval(()=>{if(view==='race'&&!isOnline()){renderPowerControls();renderAnswers();$('#connection').hidden=false}},1000);load();
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){heartbeat();poll()}});window.addEventListener('resize',()=>{layoutTrack();fitRoundCelebration()});window.addEventListener('offline',updateConnection);window.addEventListener('online',()=>{heartbeat();poll()});setInterval(updateClocks,200);setInterval(heartbeat,5000);setInterval(refreshRooms,3000);setInterval(connectionWatchdog,1000);load();
 })();

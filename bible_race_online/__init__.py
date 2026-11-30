@@ -700,8 +700,11 @@ def state():
     row, rt = account(), runtime()
     with rt.lock:
         key, engine, p = rt.member(row['id'])
+        before = engine.state['version']
         rt.touch(key,engine,p)
         engine.tick()
+        if engine.state['version'] != before:
+            rt.publish(key)
         return jsonify(ok=True,state=engine.snapshot(p['id']))
 
 
@@ -842,7 +845,7 @@ def register_bible_race(app, admin_check=lambda: False,identity_lookup=None):
     app.extensions['bible_race_admin'] = admin_check
     app.extensions['bible_race_identity'] = identity_lookup
     sio = SocketIO(app,async_mode='threading',manage_session=False,path='bible-race-socket',
-                   max_http_buffer_size=16384,ping_interval=10,ping_timeout=20,logger=False,engineio_logger=False)
+                   max_http_buffer_size=16384,ping_interval=15,ping_timeout=30,logger=False,engineio_logger=False)
     rt = Rooms(app,sio)
     app.extensions['bible_race'] = rt
     app.extensions['bible_race_socketio'] = sio
@@ -895,9 +898,8 @@ def register_bible_race(app, admin_check=lambda: False,identity_lookup=None):
     def disconnect(reason=None):
         with rt.lock:
             peer = rt.sockets.pop(request.sid,None)
-            if peer and not any(p['key']==peer['key'] and p['pid']==peer['pid'] for p in rt.sockets.values()):
-                engine = rt.engines.get(peer['key'])
-                if engine and any(p['id']==peer['pid'] for p in engine.room['players']):
-                    engine.connection(peer['pid'],False)
-                    rt.publish(peer['key'])
+            # A socket transport can drop while HTTP polling is still active.
+            # Rooms.advance already marks players offline after 35 seconds
+            # without any authenticated activity (HTTP or socket). Explicit
+            # Leave still disconnects immediately; transient transport loss does not.
     return sio
