@@ -453,3 +453,14 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 @media(min-width:720px) and (min-height:501px){.race-app .race-screen[data-phase] .race-stage{height:clamp(390px,38svh,460px)}}
 @media(min-width:720px) and (orientation:landscape){.race-app .race-screen[data-phase="effects"] .answers{min-height:150px}}
 @media(max-height:500px){.race-app .race-screen[data-phase] .race-stage{height:300px}.race-app .race-screen[data-phase="effects"] .answers{min-height:115px}}
+
+/* Questions overlay the fixed-size road instead of participating in the
+   race screen's flex layout. Showing or hiding the question must never
+   change the road's top edge, height, crop or racer coordinates. */
+.race-app .race-screen{overflow-anchor:none}
+.race-app .race-screen .race-hud{flex:0 0 auto}
+.race-app .race-stage>.question-dock{position:absolute;inset:0 0 auto;z-index:20;width:100%;min-height:0;max-height:100%;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;touch-action:pan-y;border-radius:0 0 12px 12px;box-shadow:0 3px 8px #183d5666;scrollbar-width:thin}
+.race-app .race-stage>.question-dock[hidden]{display:none!important}
+.race-app .race-stage>.question-dock .phase-line{position:sticky;top:0;z-index:1;background:#fff3cc;padding:2px 0}
+.race-app.under-freeze .race-stage>.question-dock .phase-line{background:#e1f5ff}
+.race-app .race-stage>.question-dock .question-text{overflow-wrap:anywhere}
