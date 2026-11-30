@@ -323,16 +323,17 @@
   gate.innerHTML=`<strong>Through the gates!</strong><div class="gate-walkers">${winners.map((p,i)=>`<div class="gate-walker" style="--walk-lane:${i-(winners.length-1)/2};--walk-delay:-${elapsed}ms"><img src="${sprite(p,'turning')}" alt="${esc(p.nickname)} entering the destination"></div>`).join('')}</div>`;
  }
  function renderQuestion(){const m=state.room.match,q=m.question,p=state.me,dock=$('#question-dock');let content='';
-  dock.hidden=['powerups','effects'].includes(m.phase);
+  dock.hidden=['powerups','effects','reveal'].includes(m.phase);
   $('#map-phase-clock').hidden=!dock.hidden;
   if(dock.hidden){dock.innerHTML='';renderRoundCelebration();return}
-  if(m.phase==='question')content=`${p.frozen?`<div class="freeze-notice"><img class="frozen-hero" src="${sprite(p,'frozen')}" alt="Your racer is frozen"><div><strong>You're frozen!</strong><span>This question won't count as missed.</span></div></div>`:''}<p class="question-text">${esc(q.question)}</p>`;
+  if(m.phase==='question')content=`<p class="question-text">${esc(q.question)}</p>`;
   else if(['reveal','movement','gate_walk'].includes(m.phase)&&q)content=`<p class="question-text">${m.phase==='gate_walk'?'The finish line is yours!':`${'ABCD'[q.correct_index]} · ${esc(q.options[q.correct_index])}`}</p>`;
   const label=m.phase==='question'?q.category:m.phase==='reveal'?'Answer revealed':m.phase==='movement'?'Moving along the road':m.phase==='gate_walk'?'The finish line':'Get ready';
   dock.innerHTML=`<div class="phase-line"><span>${esc(label)}</span><strong class="phase-clock" id="phase-clock"></strong></div>${content}`;renderRoundCelebration();
  }
  function renderAnswers(){const m=state.room.match,q=m.question,p=state.me,open=m.phase==='question',revealed=q&&Number.isInteger(q.correct_index),container=$('#answers');const intermission=['powerups','effects'].includes(m.phase),status=$('#answer-status');
-  status.hidden=intermission;
+  const frozen=open&&p.frozen;
+  status.hidden=intermission||frozen;
   container.hidden=m.phase==='effects';
   if(m.phase==='effects'){container.dataset.phase=m.phase;container.replaceChildren();return}
   if(intermission){
@@ -345,6 +346,14 @@
    const message=$('#power-phase-message');if(message.textContent!==prompt.text)message.textContent=prompt.text;
    message.className='power-phase-message '+prompt.kind;
    const timer=$('#map-phase-clock');timer.textContent=Math.max(0,Math.ceil(m.phase_deadline-now()))+' sec';
+   return;
+  }
+  if(frozen){
+   const key=m.id+':'+m.round_id+':'+p.character;
+   if(container.dataset.phase!=='frozen'||container.dataset.frozenKey!==key){
+    container.dataset.phase='frozen';container.dataset.frozenKey=key;
+    container.innerHTML=`<section class="frozen-answer-panel" role="status"><img class="frozen-answer-hero" src="${sprite(p,'frozen')}" alt="Your racer is frozen"><div class="frozen-answer-copy"><strong>YOU'RE FROZEN!</strong><span>This question won't count as missed.</span></div></section>`;
+   }
    return;
   }
   container.dataset.phase=m.phase;
