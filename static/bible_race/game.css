@@ -548,16 +548,29 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
  .race-app .race-stage>.powers,.race-app .race-stage>.opponents{
   top:clamp(72px,30%,160px);bottom:14px;z-index:5;
  }
- .race-app .race-stage>.opponents{display:grid;grid-template-rows:repeat(8,minmax(0,1fr));gap:2px;align-content:stretch;overflow:hidden}
+ /* Use full-width, natural-height cards; shrink vertically only when needed.
+    Flex distributes the available height among actual players, not empty slots. */
+ .race-app .race-stage>.opponents{
+  display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;
+  width:clamp(92px,25vw,132px);right:5px;gap:4px;overflow:hidden;
+ }
  .race-app .race-stage>.opponents .opponent,
  .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent{
-  min-height:0;height:100%;max-height:36px;padding:1px 2px;overflow:hidden;
+  flex:0 1 46px;min-height:0;height:auto;max-height:46px;width:100%;
+  padding:3px 4px;gap:5px;overflow:hidden;
  }
  .race-app .race-stage>.opponents .opponent .face,
  .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .face{
-  width:clamp(16px,4.8vw,22px);height:clamp(16px,4.8vw,22px);flex:none;max-height:100%;
+  width:30px;height:30px;flex:none;max-height:100%;aspect-ratio:1;
  }
- .race-app .race-stage>.opponents .op-label{line-height:1;min-height:0}
- .race-app .race-stage>.opponents .opponent .op-name{font-size:.62rem;line-height:1}
- .race-app .race-stage>.opponents .opponent small{font-size:.55rem;line-height:1}
+ .race-app .race-stage>.opponents .op-label{line-height:1.1;min-height:0}
+ .race-app .race-stage>.opponents .opponent .op-name,
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent .op-name{font-size:.78rem;line-height:1.1;max-width:none}
+ .race-app .race-stage>.opponents .opponent small,
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent small{font-size:.7rem;line-height:1.1}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(5)){gap:2px}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(5)) .opponent{padding:1px 3px;gap:4px}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(5)) .face{width:24px;height:24px}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(5)) .opponent .op-name{font-size:.68rem;line-height:1}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(5)) .opponent small{font-size:.6rem;line-height:1}
 }
