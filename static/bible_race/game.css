@@ -349,3 +349,33 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 .race-app .race-photo-status,.race-app .race-modal-notice{margin:0;padding:10px 12px;border-radius:10px;background:#e7f4ff;border:1px solid #4c839f;color:#17394f;font-size:.92rem;line-height:1.4;overflow-wrap:anywhere}
 .race-app .race-photo-status.error,.race-app .race-modal-notice{background:#ffe6dd;border-color:#a94a37;color:#79271b;font-weight:700}
 .race-app .race-modal-notice{margin-top:12px}
+
+/* Stable, touch-friendly power-up controls and server-confirmed feedback. */
+.race-app .power,.race-app .opponent{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.race-app .power:not(:disabled){opacity:1}
+.race-app .power.power-aiming,.race-app .power.power-pending{background:linear-gradient(#ffdf75,#d18c22);border-color:#7a4113;color:#472708;text-shadow:none;opacity:1;box-shadow:0 0 0 2px #fff0a4}
+.race-app .power.power-confirmed,.race-app .opponent.target-confirmed,.race-app .opponent.target-hit,.race-app .opponent.target-attacker{background:linear-gradient(#f75e52,#a71c24);border-color:#801624;color:#fff;text-shadow:0 1px 1px #63121a;opacity:1!important;filter:none;outline:2px solid #ffad9a;box-shadow:0 0 10px #ef423d80}
+.race-app .power.power-blocked,.race-app .opponent.target-blocked,.race-app .opponent.target-pending{background:linear-gradient(#ffdf75,#de932b);border-color:#865719;color:#452807;outline:2px solid #fff0a4;opacity:1!important;filter:none}
+.race-app .opponent.targetable{border-color:#915810;outline:2px solid #fff07d;background:linear-gradient(#fff9dc,#ffdb70);cursor:pointer}
+.race-app .opponent.targetable .face{animation:race-target-shake .28s ease-in-out infinite alternate}
+@keyframes race-target-shake{0%{transform:translateX(-2px) rotate(-7deg)}100%{transform:translateX(2px) rotate(7deg)}}
+.race-app.reduced-motion .opponent.targetable .face{animation:none}
+@media(prefers-reduced-motion:reduce){.race-app .opponent.targetable .face{animation:none}}
+.race-app .opponents{width:clamp(88px,23vw,128px)}
+.race-app .opponent{height:auto;min-height:44px;max-height:none;flex:0 0 auto;padding:3px;gap:4px}
+.race-app .opponent .op-name{max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.race-app .op-label{flex:1;min-width:0}
+.race-app .opponent .face{width:30px;height:30px;overflow:visible;background:#fff0b9}
+.race-app .opponent .face .op-animal{width:100%;height:100%;left:0;top:0;object-fit:contain;border-radius:50%}
+.race-app .opponent .face .op-selfie{width:100%;height:100%;left:0;top:0;object-fit:cover;border-radius:50%;border:1px solid #fff1bd}
+.race-app .opponent .face:has(.op-selfie) .op-animal{z-index:2;left:auto;top:auto;bottom:-4px;right:-4px;width:15px;height:15px;background:#fff0b9;border:1px solid #294d5e}
+.race-app .opponents:has(.opponent:nth-child(6)){gap:2px}
+.race-app .opponents:has(.opponent:nth-child(6)) .opponent{min-height:36px;padding:2px}
+.race-app .opponents:has(.opponent:nth-child(6)) .face{width:25px;height:25px}
+.race-app .power-notifications{display:flex;flex-direction:column;align-items:flex-end;gap:4px;background:#80d3f1;padding:5px 10px 2px;flex:none;position:relative;z-index:6}
+.race-app .power-notifications[hidden]{display:none}
+.race-app .power-note{max-width:100%;width:max-content;padding:6px 10px;background:#e9f8ff;color:#153b56;border:2px solid #28546c;border-radius:9px;font-family:"Comic Neue",system-ui,sans-serif;font-size:clamp(.8rem,2.8vw,.95rem);font-weight:700;text-align:right;line-height:1.2;overflow-wrap:anywhere}
+.race-app .power-note.danger{background:#a51e27;color:#fff;border-color:#6e151b}
+.race-app .power-note.success{background:#e54a42;color:white;border-color:#8f2028}
+.race-app .power-note.shield{background:#fff0ac;color:#634411;border-color:#b38329}
+@media(max-height:500px){.race-app .opponent{min-height:30px;max-height:36px}.race-app .opponent .face{width:22px;height:22px}.race-app .opponents:has(.opponent:nth-child(6)) .opponent{min-height:28px}.race-app .opponents:has(.opponent:nth-child(6)) .face{width:20px;height:20px}}

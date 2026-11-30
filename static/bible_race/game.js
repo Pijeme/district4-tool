@@ -11,6 +11,9 @@
  const zoneFor=level=>envs.findIndex(e=>level>=e.min&&level<=e.max);
  let boot,csrf='',me=null,state=null,socket=null,view='',busy=false,selected='lion',targetPower=null,basePerf=0,baseServer=0,noticeTimer,phaseKey='',tickKey='',polling=false,lastVersion=-1,lastMatch='',network='Connecting',invite=new URL(location.href).searchParams.get('room')||'',lastOnline=performance.now(),recoveryContinue=null;
  const seenEffects=new Set();
+ let powerPending=null,powerError='',powerRound='',railKey='';
+ const powerTypes=['freeze','backward','shield'];
+ const powerName=type=>({freeze:'Freeze',backward:'Backward',shield:'Shield'}[type]||'Power-up');
  function notice(message){const dialog=$('#modal');if(dialog?.open){let status=dialog.querySelector('.race-modal-notice');if(!status){status=document.createElement('p');status.className='race-modal-notice';status.setAttribute('role','alert');$('#modal-body').append(status)}status.textContent=message;return}$('#notice').textContent=message;$('#notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#notice').hidden=true,5000)}
  function modal(html){$('#modal-body').innerHTML=html;if(!$('#modal').open)$('#modal').showModal()}
  function closeModal(){$('#modal').close()}
@@ -146,13 +149,124 @@
  function start(){const excluded=state.room.players.filter(p=>!p.ready||!p.connected);if(excluded.length){modal(`<h2>Start with ready racers?</h2><p>These players will be removed from this race: ${excluded.map(p=>esc(p.nickname)).join(', ')}.</p><button id="start-confirm" class="primary wide">Start with ready players</button>`);$('#start-confirm').onclick=()=>{closeModal();act('start_match',{exclude_players:excluded.map(p=>p.id)})}}else act('start_match')}
  async function actRequest(action,extra={}){const match=state?.room.match;const result=await request('action',{action,match_id:match?.id,round_id:match?.round_id,...extra});if(result.state)accept(result.state);else{state=null;lastVersion=-1;disconnect();home();if(result.notice)notice(result.notice)}}
  function act(action,extra={}){run(()=>actRequest(action,extra))}
- function race(){nav('race');app.innerHTML=`<section class="race-screen"><div class="race-hud"><div><div class="level-hud" id="level-hud"></div><div class="match-hud">Match <strong id="match-clock"></strong></div></div><button class="quiet" id="race-sound" aria-label="Sound settings">♫</button><button class="quiet" data-action="leave">Leave</button></div><section id="question-dock" class="question-dock" aria-live="polite"></section><div class="race-stage" id="race-stage"><div id="finish-gate" class="finish-gate" hidden></div><div class="zone-label" id="zone-label"></div><div class="powers" id="powers"></div><div id="track"></div><div class="opponents" id="opponents" aria-label="Other racers and power-up targets"></div></div><div class="answers" id="answers"></div><div class="answer-status" id="answer-status" role="status"></div><section class="round-reveal" id="round-reveal" aria-live="polite" hidden></section></section>`;$('#race-sound').onclick=settings;updateRace(true)}
- function updateRace(force=false){const room=state.room,m=room.match,p=state.me,key=m.id+':'+m.round_id+':'+m.phase;document.body.classList.toggle('under-freeze',p.frozen&&['effects','question'].includes(m.phase));audio.setMode('race',{id:m.id,startedAt:m.started_at,now});$('#level-hud').textContent=`Level ${p.level} / 20`;if(key!==phaseKey||force){phaseKey=key;targetPower=null;renderQuestion();phaseAudio(m);}
-  const powerPhase=m.phase==='powerups';$('#powers').innerHTML=['freeze','backward','shield'].map(type=>`<button class="power ${p.inventory[type]?'':'used'}" data-power="${type}" aria-label="${type} ${p.inventory[type]?'available':'used'}" aria-pressed="${p.choice?.type===type}" ${!powerPhase||!p.inventory[type]||p.choice||!isOnline()?'disabled':''}><img src="${ASSETS}powerups/icons/${type}_icon.webp" alt=""><span class="power-count">${p.inventory[type]?1:0}</span>${type}</button>`).join('')+`<div class="power-counter"><span>NEXT REFILL</span><strong>${p.correct%5} / 5</strong><span>CORRECT</span></div><div class="power-counter"><span>MISSED</span><strong>${p.unanswered%3} / 3</strong></div>`;
-  $('#opponents').innerHTML=room.players.filter(o=>o.id!==p.id).map(o=>`<button class="opponent ${o.connected?'':'offline'} ${targetPower?'targetable':''}" data-target="${o.id}" title="${esc(o.nickname)} · Level ${o.level}${o.frozen?' · Frozen':''}${o.shield?' · Shield':''}" ${!targetPower?'disabled':''}><span class="face"><img src="${sprite(o)}" alt=""></span><span><span class="op-name">${esc(o.nickname)}</span><small>Lv ${o.level}${o.frozen?' ❄':o.shield?' ◇':''}</small></span></button>`).join('');
-  document.querySelectorAll('[data-power]').forEach(b=>b.onclick=()=>{if(b.dataset.power==='shield'){act('powerup_selected',{type:'shield'});return}targetPower=b.dataset.power;document.querySelectorAll('[data-power]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));document.querySelectorAll('[data-target]').forEach(x=>{x.disabled=false;x.classList.add('targetable')});$('#answer-status').textContent=`Choose an opponent for ${targetPower}.`});
-  document.querySelectorAll('[data-target]').forEach(b=>b.onclick=()=>{if(targetPower)act('powerup_selected',{type:targetPower,target:b.dataset.target})});
-  renderAnswers();layoutTrack();renderGate();updateClocks();
+ function race(){nav('race');railKey='';app.innerHTML=`<section class="race-screen"><div class="race-hud"><div><div class="level-hud" id="level-hud"></div><div class="match-hud">Match <strong id="match-clock"></strong></div></div><button class="quiet" id="race-sound" aria-label="Sound settings">♫</button><button class="quiet" data-action="leave">Leave</button></div><section id="question-dock" class="question-dock" aria-live="polite"></section><div class="race-stage" id="race-stage"><div id="finish-gate" class="finish-gate" hidden></div><div class="zone-label" id="zone-label"></div><div class="powers" id="powers"></div><div id="track"></div><div class="opponents" id="opponents" aria-label="Other racers and power-up targets"></div></div><div id="power-notifications" class="power-notifications" role="status" aria-live="polite" hidden></div><div class="answers" id="answers"></div><div class="answer-status" id="answer-status" role="status"></div><section class="round-reveal" id="round-reveal" aria-live="polite" hidden></section></section>`;$('#race-sound').onclick=settings;updateRace(true)}
+ function canChoosePower(m,p){return m.phase==='powerups'&&!p.choice&&!powerPending&&isOnline()&&now()<Math.min(m.phase_deadline,m.deadline)}
+ function powerRoundKey(m){return m.id+':'+m.round_id}
+ function resetPowerRound(m){
+  const key=powerRoundKey(m);
+  if(powerRound!==key){powerRound=key;targetPower=null;powerPending=null;powerError=''}
+  if(m.phase!=='powerups'){targetPower=null;powerPending=null;powerError=''}
+  if(state.me.choice){targetPower=null;powerError=''}
+ }
+ async function submitPower(type,target){
+  const m=state?.room?.match,p=state?.me;
+  if(!m||!p||!canChoosePower(m,p)||!p.inventory[type])return;
+  if(type!=='shield'&&!state.room.players.some(o=>o.id===target&&o.id!==p.id))return;
+  const token={round:powerRoundKey(m),type,target:type==='shield'?p.id:target};
+  powerPending=token;powerError='';renderPowerControls();renderPowerNotifications();
+  // Do not drop a time-sensitive power-up due to an unrelated UI busy lock.
+  // The server still validates the official round and deadline.
+  try{
+   const result=await request('action',{action:'powerup_selected',match_id:m.id,round_id:m.round_id,type,...(type==='shield'?{}:{target})});
+   if(result.state&&state?.room?.match?.id===m.id&&view==='race')accept(result.state);
+   if(state?.me?.choice?.type===type)audio.play('powerup_selected',token.round+':selected');
+  }catch(error){
+   if(powerPending===token&&state?.room?.match?.phase==='powerups'&&!state.me.choice)powerError=error.message||'Could not select power-up. Try again.';
+  }finally{
+   if(powerPending===token)powerPending=null;
+   if(view==='race'&&state?.room?.match){renderPowerControls();renderPowerNotifications();renderAnswers()}
+  }
+ }
+ function choosePower(type){
+  const m=state.room.match,p=state.me;if(!canChoosePower(m,p)||!p.inventory[type])return;
+  powerError='';
+  if(type==='shield'){submitPower(type,p.id);return}
+  targetPower=targetPower===type?null:type;
+  renderPowerControls();renderPowerNotifications();renderAnswers();
+ }
+ function renderPowerControls(){
+  const room=state.room,m=room.match,p=state.me,powers=$('#powers'),opponents=$('#opponents');
+  if(!powers||!opponents)return;
+  if(!powers.querySelector('[data-power]')){
+   powers.innerHTML=powerTypes.map(type=>`<button type="button" class="power" data-power="${type}" aria-label="${powerName(type)}"><img src="${ASSETS}powerups/icons/${type}_icon.webp" alt=""><span class="power-count">1</span>${type}</button>`).join('')+`<div class="power-counter"><span>NEXT REFILL</span><strong id="refill-count"></strong><span>CORRECT</span></div><div class="power-counter"><span>MISSED</span><strong id="missed-count"></strong></div>`;
+   powers.querySelectorAll('[data-power]').forEach(b=>b.onclick=()=>choosePower(b.dataset.power));
+  }
+  const others=room.players.filter(o=>o.id!==p.id),nextRail=JSON.stringify(others.map(o=>[o.id,o.nickname,o.character,o.photo]));
+  // Keep the actual DOM button nodes in place through frequent state updates.
+  if(railKey!==nextRail||opponents.children.length!==others.length){
+   railKey=nextRail;
+   opponents.innerHTML=others.map(o=>`<button type="button" class="opponent" data-target="${esc(o.id)}"><span class="face"><img class="op-animal" src="${sprite(o)}" alt="">${o.photo?`<img class="op-selfie" src="${esc(o.photo)}" alt="">`:''}</span><span class="op-label"><span class="op-name">${esc(o.nickname)}</span><small class="op-level"></small></span></button>`).join('');
+   opponents.querySelectorAll('[data-target]').forEach(b=>{
+    b.onclick=()=>{if(targetPower)submitPower(targetPower,b.dataset.target)};
+    const photo=b.querySelector('.op-selfie');if(photo)photo.addEventListener('error',()=>photo.remove(),{once:true});
+   });
+  }
+  const open=canChoosePower(m,p),ownEffect=(m.effects||[]).find(e=>e.source===p.id);
+  const setText=(el,value)=>{if(el&&el.textContent!==value)el.textContent=value};
+  for(const b of powers.querySelectorAll('[data-power]')){
+   const type=b.dataset.power,confirmed=p.choice?.type===type,aiming=open&&targetPower===type,pending=powerPending?.type===type;
+   b.classList.toggle('used',!p.inventory[type]&&!confirmed);
+   b.classList.toggle('power-aiming',aiming);b.classList.toggle('power-pending',pending);
+   b.classList.toggle('power-confirmed',confirmed);
+   b.classList.toggle('power-blocked',confirmed&&!!ownEffect?.blocked);
+   b.setAttribute('aria-pressed',String(confirmed||aiming));b.disabled=!open||!p.inventory[type];
+   b.setAttribute('aria-label',powerName(type)+(confirmed?' selected':pending?' sending':aiming?' choose a target':p.inventory[type]?' available':' used'));
+   setText(b.querySelector('.power-count'),p.inventory[type]?'1':'0');
+  }
+  setText($('#refill-count'),(p.correct%5)+' / 5');setText($('#missed-count'),(p.unanswered%3)+' / 3');
+  for(const b of opponents.querySelectorAll('[data-target]')){
+   const o=others.find(o=>o.id===b.dataset.target);if(!o)continue;
+   const aiming=open&&!!targetPower,queued=p.choice?.target===o.id,pending=powerPending?.target===o.id;
+   const hit=ownEffect?.target===o.id&&!ownEffect.blocked,blocked=ownEffect?.target===o.id&&ownEffect.blocked;
+   const incoming=(m.effects||[]).some(e=>e.source===o.id&&e.target===p.id&&!e.blocked);
+   b.disabled=!aiming;
+   b.classList.toggle('targetable',aiming);b.classList.toggle('target-pending',pending);
+   b.classList.toggle('target-confirmed',queued&&!blocked);b.classList.toggle('target-hit',hit);
+   b.classList.toggle('target-blocked',!!blocked);b.classList.toggle('target-attacker',incoming);
+   b.classList.toggle('offline',!o.connected);
+   b.setAttribute('aria-label',o.nickname+', Level '+o.level+(aiming?', tap to use '+powerName(targetPower):queued?', selected target':''));
+   setText(b.querySelector('.op-level'),'Lv '+o.level+(o.frozen?' ❄':o.shield?' ◇':''));
+  }
+ }
+ function powerMessages(m,p,players){
+  const messages=[],name=id=>players.find(o=>o.id===id)?.nickname||'A racer';
+  const effects=m.effects||[];
+  if(m.phase==='powerups'){
+   if(p.choice&&p.choice.type!=='skip'){
+    messages.push({kind:'success',text:p.choice.type==='shield'?'Shield selected · activates when timer ends':powerName(p.choice.type)+' selected · '+name(p.choice.target)});
+   }else if(powerPending)messages.push({kind:'info',text:'Sending '+powerName(powerPending.type)+'…'});
+   else if(targetPower)messages.push({kind:'info',text:'Tap a shaking player to use '+powerName(targetPower)});
+   else messages.push({kind:'info',text:'Choose a power-up, then tap an opponent.'});
+   if(powerError)messages.push({kind:'danger',text:powerError});
+  }
+  // These are server-confirmed events, not predictions. Keep them visible
+  // through the question and reveal, and clear them with the next round.
+  for(const e of effects){
+   if(e.target===p.id&&e.source!==p.id){
+    if(e.blocked)messages.push({kind:'shield',text:'Your Shield blocked '+name(e.source)+"'s "+powerName(e.type)+'!'});
+    else messages.push({kind:'danger',text:name(e.source)+(e.type==='freeze'?' froze you!':' pushed you backward!')});
+   }else if(e.source===p.id){
+    if(e.type==='shield')messages.push({kind:'shield',text:'Your Shield is active!'});
+    else if(e.blocked)messages.push({kind:'shield',text:name(e.target)+' blocked your '+powerName(e.type)+'!'});
+    else messages.push({kind:'success',text:e.type==='freeze'?'You froze '+name(e.target)+'!':'You pushed '+name(e.target)+' backward!'});
+   }
+  }
+  return messages;
+ }
+ function renderPowerNotifications(){
+  const box=$('#power-notifications');if(!box||!state?.room?.match)return;
+  const m=state.room.match,p=state.me,messages=powerMessages(m,p,state.room.players);
+  const signature=JSON.stringify(messages);
+  if(box.dataset.messages!==signature){box.dataset.messages=signature;box.innerHTML=messages.map(msg=>`<div class="power-note ${msg.kind}">${esc(msg.text)}</div>`).join('')}
+  box.hidden=!messages.length;
+ }
+ function updateRace(force=false){
+  const room=state.room,m=room.match,p=state.me,key=m.id+':'+m.round_id+':'+m.phase;
+  resetPowerRound(m);
+  document.body.classList.toggle('under-freeze',p.frozen&&['effects','question'].includes(m.phase));
+  audio.setMode('race',{id:m.id,startedAt:m.started_at,now});$('#level-hud').textContent=`Level ${p.level} / 20`;
+  if(key!==phaseKey||force){phaseKey=key;renderQuestion();phaseAudio(m)}
+  renderPowerControls();renderPowerNotifications();renderAnswers();layoutTrack();renderGate();updateClocks();
  }
  function renderRoundCelebration(){
   const m=state.room.match,panel=$('#round-reveal');panel.hidden=m.phase!=='reveal';if(panel.hidden)return;
@@ -175,7 +289,7 @@
  }
  function renderQuestion(){const m=state.room.match,q=m.question,p=state.me,dock=$('#question-dock');let content='';
   if(m.phase==='powerups')content=`<p class="question-text">Power-up time!</p><p class="phase-message">Choose one power-up, or save it for later.</p>`;
-  else if(m.phase==='effects'){const effects=m.effects.filter(e=>e.target===p.id||e.source===p.id);content=`<p class="question-text">${effects.length?effects.map(e=>{const attacker=state.room.players.find(p=>p.id===e.source)?.nickname||'A racer';return e.type==='shield'?'Shield activated!':e.blocked?e.target===p.id?'Your Shield blocked an attack!':'Your attack was blocked!':e.target===p.id?`${esc(attacker)} ${e.type==='freeze'?'froze you!':'pushed you backward!'}`:`Your ${esc(e.type)} hit!`}).join(' '):'Get ready for your question…'}</p>`}
+  else if(m.phase==='effects')content='<p class="question-text">Get ready for your question…</p>';
   else if(m.phase==='question')content=`${p.frozen?`<div class="freeze-notice"><img class="frozen-hero" src="${sprite(p,'frozen')}" alt="Your racer is frozen"><div><strong>You're frozen!</strong><span>This question won't count as missed.</span></div></div>`:''}<p class="question-text">${esc(q.question)}</p>`;
   else if(['reveal','movement','gate_walk'].includes(m.phase)&&q)content=`<p class="question-text">${m.phase==='gate_walk'?'The finish line is yours!':`${'ABCD'[q.correct_index]} · ${esc(q.options[q.correct_index])}`}</p>`;
   const label=m.phase==='question'?q.category:m.phase==='reveal'?'Answer revealed':m.phase==='movement'?'Moving along the road':m.phase==='gate_walk'?'The finish line':'Get ready';
@@ -197,7 +311,7 @@
   }
  }
  function phaseAudio(m){if(lastMatch!==m.id){lastMatch=m.id;seenEffects.clear()}const key=m.id+':'+m.round_id+':'+m.phase;if(seenEffects.has(key))return;seenEffects.add(key);if(m.phase==='powerups')audio.play('powerup_window_open',key);if(m.phase==='question')audio.play('question_appear',key);if(m.phase==='effects'){for(const e of m.effects){if(e.source!==state.me.id&&e.target!==state.me.id)continue;audio.play(e.blocked?'shield_block':e.type==='freeze'?'freeze_launch':e.type==='backward'?'backward_launch':'shield_activate',key+':'+e.source)}}if(m.phase==='reveal'){const result=m.results?.find(r=>r.player_id===state.me.id);audio.play(result?.status==='correct'?'correct_answer':result?.status==='wrong'?'wrong_answer':'answer_reveal',key);if(state.me.refreshed_powerup)notice(`${state.me.refreshed_powerup} restored!`)}if(m.phase==='movement')audio.play('move_forward',key)}
- function updateClocks(){if(view!=='race'||!state?.room.match)return;const m=state.room.match,remaining=Math.max(0,Math.ceil(m.deadline-now())),seconds=Math.max(0,Math.ceil(m.phase_deadline-now()));$('#match-clock').textContent=`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`;if($('#phase-clock'))$('#phase-clock').textContent=`${seconds} sec`;$('#question-dock').classList.toggle('urgent',m.phase==='question'&&seconds<=5);if(now()>=m.phase_deadline)document.querySelectorAll('[data-answer],[data-power],[data-target]').forEach(b=>b.disabled=true);const key=m.round_id+':'+m.phase+':'+seconds;if(key!==tickKey){tickKey=key;if(seconds>0&&seconds<=5&&isOnline())audio.play(m.phase==='powerups'?'powerup_countdown':m.phase==='question'?'timer_urgent':'',key)}}
+ function updateClocks(){if(view!=='race'||!state?.room.match)return;const m=state.room.match,remaining=Math.max(0,Math.ceil(m.deadline-now())),seconds=Math.max(0,Math.ceil(m.phase_deadline-now()));$('#match-clock').textContent=`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`;if($('#phase-clock'))$('#phase-clock').textContent=`${seconds} sec`;$('#question-dock').classList.toggle('urgent',m.phase==='question'&&seconds<=5);if(now()>=m.phase_deadline)document.querySelectorAll('[data-answer],[data-power],[data-target]').forEach(b=>b.disabled=true);else if(m.phase==='powerups')renderPowerControls();const key=m.round_id+':'+m.phase+':'+seconds;if(key!==tickKey){tickKey=key;if(seconds>0&&seconds<=5&&isOnline())audio.play(m.phase==='powerups'?'powerup_countdown':m.phase==='question'?'timer_urgent':'',key)}}
  function results(){nav('results');audio.setMode('menu');const room=state.room,m=room.match,winners=room.players.filter(p=>m.winners.includes(p.id)),first=winners[0];app.innerHTML=`<section class="panel"><div class="results-hero"><p class="eyebrow">THOSE WHO ENDURE SHALL WIN</p><div class="winner-portraits">${winners.map(p=>`<figure><img src="${sprite(p,'happy')}" alt="${esc(p.character)}"><figcaption>${esc(p.nickname)}</figcaption></figure>`).join('')}</div><h1 class="results-title">${winners.length>2?'Shared victory!':`${winners.map(p=>esc(p.nickname)).join(' & ')} ${winners.length>1?'share the victory!':'wins!'}`}</h1><p>${m.reason==='time_limit'?'Match time ended':m.reason==='finish_line'?'The finish line is yours!':m.reason==='question_bank_exhausted'?'All available questions completed':'Race ended by the room creator'}</p></div><div class="score-list">${[...room.players].sort((a,b)=>a.rank-b.rank).map(p=>`<div class="score-row"><b>#${p.rank}</b><img src="${p.photo}" alt="${esc(p.nickname)}"><div><strong>${esc(p.nickname)}${p.id===state.me.id?' · YOU':''}</strong><p>Level ${p.level} / 20 · ${p.correct} correct · ${p.wrong} wrong<br>${p.unanswered} missed · ${p.powerups_used} power-ups used</p></div></div>`).join('')}</div><div class="modal-actions">${room.is_owner?'<button class="primary" data-action="play_again">Play again</button><button data-action="return_lobby">Return to waiting room</button>':'<p class="muted">Your room creator can start a rematch or return everyone to the waiting room.</p>'}<button class="quiet" data-action="leave">Main menu</button><button class="quiet" data-go="scores">Check scores</button></div></section>`;audio.play(m.winners.includes(state.me.id)?'victory':'defeat',m.id+':finished');if(!audio.settings.reduced){const layer=document.createElement('div');layer.className='confetti';layer.innerHTML=Array.from({length:45},(_,i)=>`<i style="--x:${(i*37)%100}%;--d:${(i%7)*.12}s;--c:${['#ffe077','#65daca','#f392b0'][i%3]}"></i>`).join('');document.body.append(layer);setTimeout(()=>layer.remove(),5000)}}
  async function scores(){const data=await request('scores');nav('scores');app.innerHTML=`<section class="panel"><a class="back-link" href="#" data-go="${state?'return':'home'}">${state?'Return to your room':'Main menu'}</a><p class="eyebrow">FRIENDLY COMPETITION</p><h1>Race scoreboard</h1><p class="muted">Completed races only. Ranked by wins, best level, then total correct answers. Shared winners each receive a win.</p><div class="score-list">${data.players.length?data.players.map((p,i)=>`<div class="score-row"><b>${i+1}</b><img src="${p.photo}" alt="${esc(p.name)}"><div><strong>${esc(p.name)}</strong><p>${p.wins} wins · ${p.games} races · Best level ${p.best_level}<br>${p.correct} correct answers</p></div></div>`).join(''):'<p>Your first race is waiting. Complete a race to appear here!</p>'}</div><h2>Your recent races</h2>${data.history.map(h=>`<div class="history-item"><strong>${esc(h.room_name)}</strong><br>#${h.rank} · Level ${h.level} · ${h.correct} correct<br><span class="muted">${new Date(h.finished_at*1000).toLocaleString()}</span></div>`).join('')||'<p class="muted">No completed races yet.</p>'}</section>`}
  function rules(){modal('<h2>How to race</h2><p>Race with 2–8 friends from Level 0 to Level 20. You all get the same Bible question and 20 seconds to answer.</p><p><strong>Correct: +1 level.</strong> Wrong: −1 level. Every third missed question costs one level. You can change your answer before time runs out. Nobody goes below Level 0.</p><p>Before each question, you have 5 seconds to choose a power-up. Freeze stops an opponent answering once. Backward pushes them back one level. Shield blocks every incoming attack for that question. Choose an opponent on the right to attack.</p><p>Every 5 correct answers restores one spent power-up. Frozen questions do not count as missed.</p><p>First to Level 20 wins after movement resolves. The match lasts up to 30 minutes. Ties use level, then correct answers, then fewest missed questions. Equal records share victory. Answer speed earns no extra points.</p>')}
@@ -207,7 +321,7 @@
  function isOnline(){return navigator.onLine!==false&&(socket?.connected||performance.now()-lastOnline<6000)}
  function accept(next,force=false){if(!next?.room)return;if(next.room.match?.id!==state?.room.match?.id||next.room.id!==state?.room.id)lastVersion=-1;if(next.version<lastVersion&&!force)return;lastVersion=next.version;state=next;sync(next.server_time);me=me||boot?.account;const status=next.room.status;if(view==='scores'||view==='admin'){if(!force)return}if(status==='lobby'){if(view!=='lobby')lobby();else updateLobby()}else if(status==='finished'){if(view!=='results'||force)results()}else if(status==='playing'){if(view!=='race')race();else updateRace(force)}}
  function disconnect(){if(socket){socket.removeAllListeners();socket.disconnect();socket=null}$('#connection').hidden=true}
- function connect(){if(socket||!state)return;socket=io(NS(),{path:'/bible-race-socket',auth:{csrf},transports:['websocket','polling'],reconnection:true,reconnectionDelay:750});socket.on('removed',()=>{state=null;lastVersion=-1;disconnect();home();notice('The room creator started with ready players. You can join another room.')});socket.on('state',data=>{lastOnline=performance.now();$('#connection').hidden=true;accept(data)});socket.on('connect',()=>{network='Connected · Checking connection';lastOnline=performance.now();$('#connection').hidden=true;heartbeat()});socket.on('disconnect',()=>{network='Reconnecting…';$('#connection').hidden=false;if(view==='race')renderAnswers();if(view==='lobby')updateLobby()});socket.on('connect_error',()=>{network='Using fallback connection';$('#connection').hidden=performance.now()-lastOnline<6000});}
+ function connect(){if(socket||!state)return;socket=io(NS(),{path:'/bible-race-socket',auth:{csrf},transports:['websocket','polling'],reconnection:true,reconnectionDelay:750});socket.on('removed',()=>{state=null;lastVersion=-1;disconnect();home();notice('The room creator started with ready players. You can join another room.')});socket.on('state',data=>{lastOnline=performance.now();$('#connection').hidden=true;accept(data)});socket.on('connect',()=>{network='Connected · Checking connection';lastOnline=performance.now();$('#connection').hidden=true;heartbeat()});socket.on('disconnect',()=>{network='Reconnecting…';$('#connection').hidden=false;if(view==='race'){renderPowerControls();renderAnswers()}if(view==='lobby')updateLobby()});socket.on('connect_error',()=>{network='Using fallback connection';$('#connection').hidden=performance.now()-lastOnline<6000});}
  const NS=()=>'/bible-race';
  function heartbeat(){if(!socket?.connected)return;const sent=performance.now();socket.timeout(5000).emit('heartbeat',(err,data)=>{if(err||!data?.ok)return;sync(data.server_time,sent);lastOnline=performance.now();const ms=Math.round(performance.now()-sent);network=ms>1000?`Connection is slow · ${ms} ms`:`Connected · ${ms} ms`;if(view==='lobby'&&$('#network-label'))$('#network-label').textContent=network})}
  async function poll(){if(document.body.classList.contains('race-startup')||!state||polling||document.hidden)return;polling=true;try{const result=await request('state');accept(result.state);$('#connection').hidden=true;if(!socket)connect()}catch(e){if(e.status===404){state=null;lastVersion=-1;disconnect();home();notice('That waiting room has ended. You can create or join another.')}else if(me)$('#connection').hidden=false}finally{polling=false}}
@@ -279,5 +393,5 @@
  }
  document.addEventListener('click',e=>{const button=e.target.closest('button,a[data-go]');if(button&&!button.hasAttribute('data-answer')&&!button.hasAttribute('data-character')&&button.id!=='enable-audio')audio.play('button_click');const go=e.target.closest('[data-go]')?.dataset.go;if(go){e.preventDefault();if(go==='home')home();else if(go==='return'&&state)accept(state,true);else if(go==='rules')rules();else if(go==='settings')settings();else if(go==='login')auth();else if(go==='logout')run(async()=>{await request('logout',{});me=null;state=null;lastVersion=-1;disconnect();home()});else if(go==='create')needsAccount(create);else if(go==='join')needsAccount(()=>join());else if(go==='scores')needsAccount(()=>run(scores));else if(go==='admin')run(admin)}const action=e.target.closest('[data-action]')?.dataset.action;if(action){if(action==='leave'){modal(`<h2>Leave ${state?.room.status==='playing'?'the race':'this room'}?</h2><p>${state?.room.status==='playing'?'The race continues for everyone else. Your racer stays reserved, and you can reconnect until the match ends.':'You can join again using the room link.'}</p><button class="danger wide" id="confirm-leave">Leave</button>`);$('#confirm-leave').onclick=()=>{closeModal();act('leave')}}else act(action)}});
  $('#settings-open').onclick=settings;$('#modal-close').onclick=()=>{closeModal();if(recoveryContinue){const finish=recoveryContinue;recoveryContinue=null;finish()}};
- document.addEventListener('visibilitychange',()=>{if(!document.hidden){heartbeat();poll()}});window.addEventListener('resize',()=>{layoutTrack();fitRoundCelebration()});window.addEventListener('offline',()=>{if(state){$('#connection').hidden=false;if(view==='race')renderAnswers()}});window.addEventListener('online',()=>{heartbeat();poll()});setInterval(updateClocks,200);setInterval(heartbeat,10000);setInterval(refreshRooms,3000);setInterval(()=>{if(!socket?.connected||view==='lobby'||view==='results')poll()},3000);setInterval(()=>{if(view==='race'&&!isOnline()){renderAnswers();$('#connection').hidden=false}},1000);load();
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){heartbeat();poll()}});window.addEventListener('resize',()=>{layoutTrack();fitRoundCelebration()});window.addEventListener('offline',()=>{if(state){$('#connection').hidden=false;if(view==='race'){renderPowerControls();renderAnswers()}}});window.addEventListener('online',()=>{heartbeat();poll()});setInterval(updateClocks,200);setInterval(heartbeat,10000);setInterval(refreshRooms,3000);setInterval(()=>{if(!socket?.connected||view==='lobby'||view==='results')poll()},3000);setInterval(()=>{if(view==='race'&&!isOnline()){renderPowerControls();renderAnswers();$('#connection').hidden=false}},1000);load();
 })();
