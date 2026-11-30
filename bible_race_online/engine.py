@@ -415,8 +415,10 @@ class GameEngine:
         r = self.match['round']
         if r['positions_applied']:
             return
+        players = {p['id']: p for p in self.room['players']}
         for result in r['results']:
-            self.player(result['player_id'])['level'] = result['to']
+            if result['player_id'] in players:
+                players[result['player_id']]['level'] = result['to']
         r['positions_applied'] = True
 
     def _finish(self, reason, now):

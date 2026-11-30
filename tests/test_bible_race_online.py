@@ -217,6 +217,37 @@ class OnlineTests(unittest.TestCase):
         self.assertFalse(e.room['players'][1]['connected'])
         host.disconnect(namespace='/bible-race')
 
+    def test_explicit_leave_releases_active_room_and_cancels_pending_attacks(self):
+        clients,key,e=self.start(3)
+        host,guest,other=e.room['players']
+        data=dict(action='powerup_selected',match_id=e.match['id'],round_id=e.match['round']['id'])
+        self.assertEqual(self.post(clients[1],'action',type='freeze',target=host['id'],**data).status_code,200)
+        self.assertEqual(self.post(clients[0],'action',type='backward',target=other['id'],**data).status_code,200)
+        result=self.post(clients[0],'action',action='leave',room_id=e.room['id'])
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertIsNone(result.json['state'])
+        self.assertIsNone(clients[0].get(BASE+'bootstrap').json['state'])
+        self.assertEqual(clients[0].get(BASE+'state').status_code,404)
+        self.assertEqual(e.room['owner'],guest['account_id'])
+        self.assertEqual(e.match['round']['choices'],{})
+        self.question(e)
+        self.assertTrue(guest['inventory']['freeze'])
+        self.assertEqual(len(e.room['players']),2)
+        self.assertEqual(self.post(clients[0],'create',name='New room',nickname='Host',character='lion').status_code,200)
+
+    def test_leave_during_reveal_and_last_player_closes_room(self):
+        clients,key,e=self.start()
+        self.question(e)
+        self.clock=e.match['phase_deadline'];e.tick()
+        self.assertEqual(e.match['phase'],'reveal')
+        self.assertEqual(self.post(clients[1],'action',action='leave').status_code,200)
+        self.clock=e.match['phase_deadline'];e.tick()
+        self.assertEqual(e.match['phase'],'movement')
+        self.assertEqual(self.post(clients[0],'action',action='leave').status_code,200)
+        self.assertEqual(e.room['status'],'cancelled')
+        self.assertEqual(e.match['winners'],[])
+        self.assertIsNone(clients[0].get(BASE+'bootstrap').json['state'])
+
     def test_timeout_and_idle_cleanup(self):
         clients,key,e=self.start()
         self.clock=e.match['deadline'];e.tick()

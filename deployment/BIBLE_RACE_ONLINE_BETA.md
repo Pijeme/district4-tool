@@ -99,8 +99,9 @@ snapshots and check session revocation on heartbeat. HTTP polling is a fallback.
 Disconnected racers retain their character, answer and stats. A creator absent
 for 30 seconds passes control to a connected racer. Matches continue without
 the creator. Non-playing rooms expire after one inactive hour; results remain.
-Refresh reconnects the player and resynchronizes the clock. Leaving an active
-race reserves the racer until it finishes and does not stop the other players.
+Refresh reconnects the player and resynchronizes the clock. Explicitly tapping Leave removes the racer from the room immediately and does
+not stop the other players. Temporary connection loss still allows reconnect.
+An empty room closes without awarding a winner.
 
 The PWA supports optional home-screen installation. Its service worker caches
 only public static assets, never accounts, selfies, questions or API responses.

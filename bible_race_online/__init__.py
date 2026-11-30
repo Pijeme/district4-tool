@@ -725,19 +725,30 @@ def action():
         if name in {'start_match','play_again'} and (not p['ready'] or not p['connected']):
             raise RequestError('Mark yourself ready before starting the race.')
         if name=='leave':
-            if engine.room['status']=='playing':
-                engine.connection(p['id'],False)
-                rt.seen[(key,p['id'])] = 0
-                rt.revoke(row['id'])
-                return jsonify(ok=True,state=None,notice='The race continues. Your racer is reserved until the match ends.')
+            if data.get('room_id') and data['room_id'] != engine.room['id']:
+                raise RequestError('That room is no longer your current room.', 409)
             def leave():
-                engine.room['players'].remove(p)
-                if engine.room['players']:
-                    if engine.room['owner']==row['id']:
-                        engine.room['owner']=engine.room['players'][0]['account_id']
+                room, match = engine.room, engine.match
+                if room['status'] == 'playing':
+                    r = match['round']
+                    # Pending attacks involving the departing racer cannot resolve.
+                    # Already applied effects and historical answers stay recorded.
+                    if match['phase'] == 'powerups':
+                        r['choices'] = {pid: choice for pid, choice in r['choices'].items()
+                                        if pid != p['id'] and choice['target'] != p['id']}
+                room['players'].remove(p)
+                if room['players']:
+                    if room['owner'] == row['id']:
+                        successor = next((other for other in room['players'] if other['connected']), room['players'][0])
+                        room['owner'] = successor['account_id']
                 else:
-                    engine.room['status']='cancelled'
+                    if room['status'] == 'playing':
+                        match.update(phase='finished', phase_deadline=None, ended_at=rt.clock(),
+                                     reason='abandoned', winners=[])
+                    room['status'] = 'cancelled'
             engine._transaction('player_left',leave)
+            rt.seen.pop((key,p['id']),None)
+            rt.owner_gone.pop(key,None)
             rt.revoke(row['id'])
             rt.publish(key)
             return jsonify(ok=True,state=None)
