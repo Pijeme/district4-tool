@@ -540,3 +540,24 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
  .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent .op-name{font-size:.6rem}
  .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent small{font-size:.55rem}
 }
+
+/* Keep the road sprites and fixed side rails behind the question overlay.
+   A long question may obscure them temporarily; never move the road or answers. */
+.race-app .race-stage>#track{position:absolute;inset:0;z-index:1;pointer-events:none}
+@media(max-width:699px) and (orientation:portrait){
+ .race-app .race-stage>.powers,.race-app .race-stage>.opponents{
+  top:clamp(72px,30%,160px);bottom:14px;z-index:5;
+ }
+ .race-app .race-stage>.opponents{display:grid;grid-template-rows:repeat(8,minmax(0,1fr));gap:2px;align-content:stretch;overflow:hidden}
+ .race-app .race-stage>.opponents .opponent,
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent{
+  min-height:0;height:100%;max-height:36px;padding:1px 2px;overflow:hidden;
+ }
+ .race-app .race-stage>.opponents .opponent .face,
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .face{
+  width:clamp(16px,4.8vw,22px);height:clamp(16px,4.8vw,22px);flex:none;max-height:100%;
+ }
+ .race-app .race-stage>.opponents .op-label{line-height:1;min-height:0}
+ .race-app .race-stage>.opponents .opponent .op-name{font-size:.62rem;line-height:1}
+ .race-app .race-stage>.opponents .opponent small{font-size:.55rem;line-height:1}
+}
