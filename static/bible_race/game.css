@@ -440,3 +440,16 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 .race-app .power-phase-panel .power-phase-help{margin:0}
 @media(min-width:720px) and (orientation:landscape){.race-app .race-screen[data-phase="powerups"] .answers{min-height:150px}}
 @media(max-height:500px){.race-app .race-screen[data-phase="powerups"] .answers{min-height:115px}.race-app .race-screen[data-phase="powerups"] .power-phase-panel{gap:3px;padding:6px}.race-app .power-phase-panel h2{font-size:1.25rem}}
+
+/* Selected difficulty is visible to the whole room, not just the host. */
+.race-app .lobby-difficulty{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:10px 12px;margin:10px 0;border:2px solid #407c9b;border-radius:12px;background:#fff3c7;color:#173c55;font-size:.9rem}
+.race-app .lobby-difficulty strong{font-family:"Bangers",cursive;font-weight:400;font-size:1.18rem;letter-spacing:.03em}
+/* A race map uses identical dimensions throughout every phase. Never let
+   a temporarily hidden question or short answer area stretch the road. */
+.race-app .race-screen[data-phase] .race-stage{flex:0 0 auto;height:clamp(310px,38svh,460px);min-height:0;transition:none}
+.race-app .race-screen[data-phase="effects"] .answers{flex:1 0 auto;min-height:clamp(218px,29svh,285px)}
+.race-app .race-screen[data-phase="effects"] .runner,.race-app .race-screen[data-phase="question"] .runner,.race-app .race-screen[data-phase="powerups"] .runner{transition:none}
+.race-app .race-screen[data-phase="effects"] .runner.running .sprite{animation:none}
+@media(min-width:720px) and (min-height:501px){.race-app .race-screen[data-phase] .race-stage{height:clamp(390px,38svh,460px)}}
+@media(min-width:720px) and (orientation:landscape){.race-app .race-screen[data-phase="effects"] .answers{min-height:150px}}
+@media(max-height:500px){.race-app .race-screen[data-phase] .race-stage{height:300px}.race-app .race-screen[data-phase="effects"] .answers{min-height:115px}}
