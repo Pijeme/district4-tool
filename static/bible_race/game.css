@@ -516,3 +516,56 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
  .race-app .race-screen[data-phase]{--answer-budget:122px;--hud-budget:52px}
  .race-app .race-screen[data-phase] .race-stage{height:clamp(255px,calc(100svh - var(--race-bar) - var(--hud-budget) - var(--answer-budget) + var(--answer-overlap)),350px)}
 }
+
+/* One persistent countdown in the HUD, beside the match timer and sound button. */
+.race-app .race-hud{gap:clamp(5px,2vw,12px)}
+.race-app .race-hud>div{min-width:0}
+.race-app .race-hud .hud-phase-clock{position:static;flex:0 0 auto;font-size:clamp(.95rem,4vw,1.35rem);min-width:58px;text-align:center;padding:3px 7px;font-variant-numeric:tabular-nums}
+.race-app .race-hud .hud-phase-clock.power-clock-urgent{background:#a52e22;color:white}
+.race-app .race-hud .level-hud{white-space:nowrap;font-size:clamp(1.05rem,5vw,1.7rem)}
+.race-app .race-hud button{flex:none}
+@media(max-width:360px){.race-app .race-hud{padding-inline:6px;gap:5px}.race-app .race-hud button{padding-inline:7px}.race-app .race-hud .hud-phase-clock{min-width:50px;padding-inline:4px}}
+/* The question remains an overlay. Its height is measured independently;
+   both control rails move below it without changing the road geometry. */
+.race-app .race-stage{--rail-top:8px;--rail-reserve:224px}
+.race-app .race-stage.many-opponents{--rail-reserve:278px}
+.race-app .race-stage>.question-dock{max-height:min(48%,calc(100% - var(--rail-reserve)));min-height:0;padding:10px 14px}
+.race-app .race-stage>.powers,.race-app .race-stage>.opponents{top:var(--rail-top);bottom:5px;align-content:start;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.race-app .race-stage>.powers::-webkit-scrollbar,.race-app .race-stage>.opponents::-webkit-scrollbar{display:none}
+.race-app .race-stage>.zone-label{top:var(--rail-top)}
+.race-app .race-stage>.powers{grid-auto-rows:max-content;gap:4px;padding:2px 2px 3px}
+.race-app .race-stage .power{height:46px;min-height:46px;padding:1px 2px;line-height:1}
+.race-app .race-stage .power img{height:29px;width:29px}
+.race-app .race-stage .power-counter{padding:2px 1px;line-height:1.04}
+.race-app .race-stage .power-counter span{font-size:.58rem}
+.race-app .race-stage .power-counter strong{font-size:.9rem}
+.race-app .race-stage>.opponents{gap:3px;padding:2px 2px 3px;justify-content:flex-start}
+.race-app .race-stage .opponent{flex:none;height:44px;min-height:44px;max-height:44px}
+.race-app .race-stage.many-opponents .opponent{height:34px;min-height:34px;max-height:34px;padding:2px;gap:3px}
+.race-app .race-stage.many-opponents .opponent .face{width:24px;height:24px;flex:0 0 24px}
+.race-app .race-stage.many-opponents .opponent .op-name{font-size:.67rem}
+.race-app .race-stage.many-opponents .opponent small{font-size:.59rem}
+@media(min-width:700px) and (min-height:501px){
+ .race-app .race-stage{--rail-reserve:265px}
+ .race-app .race-stage.many-opponents{--rail-reserve:314px}
+ .race-app .race-stage .power{height:55px;min-height:55px}
+ .race-app .race-stage .power img{width:35px;height:35px}
+ .race-app .race-stage.many-opponents .opponent{height:39px;min-height:39px;max-height:39px}
+ .race-app .race-stage.many-opponents .opponent .face{width:29px;height:29px;flex-basis:29px}
+}
+@media(max-height:500px){
+ .race-app .race-stage,.race-app .race-stage.many-opponents{--rail-reserve:176px}
+ .race-app .race-stage>.question-dock{padding:6px 10px}
+ .race-app .race-stage>.powers{gap:2px;padding:1px}
+ .race-app .race-stage .power{height:34px;min-height:34px;font-size:.55rem}
+ .race-app .race-stage .power img{height:21px;width:21px}
+ .race-app .race-stage .power-counter{padding:1px;line-height:1}
+ .race-app .race-stage .power-counter span{font-size:.5rem}
+ .race-app .race-stage .power-counter strong{font-size:.75rem}
+ .race-app .race-stage>.opponents{gap:2px}
+ .race-app .race-stage.many-opponents>.opponents{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:36px;width:clamp(148px,25vw,200px)}
+ .race-app .race-stage.many-opponents .opponent{height:36px;min-height:36px;max-height:36px}
+ .race-app .race-stage.many-opponents .opponent .face{width:20px;height:20px;flex-basis:20px}
+ .race-app .race-stage.many-opponents .opponent .op-name{font-size:.59rem}
+ .race-app .race-stage.many-opponents .opponent small{font-size:.53rem}
+}
