@@ -516,3 +516,27 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
  .race-app .race-screen[data-phase]{--answer-budget:122px;--hud-budget:52px}
  .race-app .race-screen[data-phase] .race-stage{height:clamp(255px,calc(100svh - var(--race-bar) - var(--hud-budget) - var(--answer-budget) + var(--answer-overlap)),350px)}
 }
+
+/* Portrait side controls: start beneath the actual question overlay.
+   Keep the road, question and answer viewport dimensions unchanged. */
+@media(max-width:699px) and (orientation:portrait){
+ .race-app .race-stage>.powers,.race-app .race-stage>.opponents{
+  top:var(--side-top,8px);bottom:12px;min-height:0;max-height:none;
+  overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;
+  align-content:start;padding:0 2px 3px;
+ }
+ .race-app .race-stage>.powers{left:4px;width:clamp(55px,16vw,68px);gap:4px;grid-auto-rows:max-content}
+ .race-app .race-stage>.powers .power{min-height:0;height:clamp(42px,12vw,52px);padding:2px;font-size:.6rem}
+ .race-app .race-stage>.powers .power img{width:clamp(26px,8.5vw,35px);height:clamp(26px,8.5vw,35px)}
+ .race-app .race-stage>.powers .power-counter{padding:3px 1px}
+ .race-app .race-stage>.opponents{right:3px;width:clamp(76px,22vw,104px);gap:4px}
+ .race-app .race-stage>.opponents .opponent{flex:0 0 auto;min-height:36px;height:auto;max-height:none;padding:2px;gap:3px}
+ .race-app .race-stage>.opponents .opponent .face{width:26px;height:26px}
+ .race-app .race-stage>.opponents .opponent .op-name{max-width:none;font-size:.65rem}
+ .race-app .race-stage>.opponents .opponent small{font-size:.6rem}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)){gap:2px}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent{min-height:30px;padding:2px}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .face{width:22px;height:22px}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent .op-name{font-size:.6rem}
+ .race-app .race-stage>.opponents:has(.opponent:nth-child(6)) .opponent small{font-size:.55rem}
+}

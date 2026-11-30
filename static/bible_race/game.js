@@ -385,6 +385,10 @@
  function layoutTrack(){if(view!=='race')return;const stage=$('#race-stage'),track=$('#track'),p=state.me,m=state.room.match;const zone=zoneFor(p.level),env=envs[zone],g=guides[zone],w=stage.clientWidth,h=stage.clientHeight,portrait=window.matchMedia('(max-width:699px) and (orientation:portrait)').matches,coverW=Math.max(w,h*1672/941),imgW=portrait?Math.min(coverW,w*1.55):coverW,imgH=portrait&&imgW<coverW?h:imgW*941/1672,cropX=(imgW-w)/2,cropY=(imgH-h)/2;
   // Keep the existing map viewport; reduce horizontal cropping on phones only.
   stage.style.backgroundSize=portrait?`${imgW}px ${imgH}px`:'';
+  // The question overlays the fixed map. Position only the side controls beneath its actual bottom edge.
+  const dock=$('#question-dock');
+  if(portrait){const stageTop=stage.getBoundingClientRect().top;const dockBottom=dock&&!dock.hidden?dock.getBoundingClientRect().bottom-stageTop:0;stage.style.setProperty('--side-top',Math.max(8,Math.ceil(dockBottom)+6)+'px')}
+  else stage.style.removeProperty('--side-top');
   const file=ASSETS+'backgrounds/'+env.file;if(stage.dataset.zone!==String(zone)){stage.style.backgroundImage=`url('${file}')`;stage.dataset.zone=zone;audio.play(['enter_pastures','enter_wilderness','enter_mountains','enter_destination'][zone],m.id+':zone:'+zone+':'+m.round_id)}$('#zone-label').textContent=`${env.name} · ${env.min}–${env.max}`;
   const rail=$('#opponents').getBoundingClientRect(),powers=$('#powers').getBoundingClientRect(),rect=stage.getBoundingClientRect(),top=Math.max(g[0],(cropY+42)/imgH),bottom=Math.min(g[1],(cropY+h-18)/imgH),band=(bottom-top)/(env.max-env.min+1);
   const bounds=y=>{const t=Math.max(0,Math.min(1,(y-g[0])/(g[1]-g[0])));return [Math.max((g[2]+(g[4]-g[2])*t)*imgW-cropX,powers.right-rect.left+8),Math.min((g[3]+(g[5]-g[3])*t)*imgW-cropX,rail.left-rect.left-8)]};
