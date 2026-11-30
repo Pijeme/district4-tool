@@ -1,0 +1,25 @@
+name: Capture lower answer layout
+on:
+  push:
+    branches:
+      - qa/race-lower-answers-beta18
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install Flask Flask-SocketIO Pillow playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m qa.capture_lower_answers
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bible-race-lower-answers
+          path: race-screenshots/*.png
+          if-no-files-found: warn
