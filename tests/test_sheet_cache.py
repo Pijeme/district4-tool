@@ -523,16 +523,25 @@ class CacheSafetyTests(unittest.TestCase):
         self.assertFalse({'attendance-growth','attendance-decline'} & {item['id'] for item in incomplete})
         self.assertIn('still in progress', incomplete[0]['message'])
 
-    def test_church_status_displays_only_the_selected_month_and_keeps_legacy_links(self):
+    def test_church_status_displays_all_months_with_year_selector_and_keeps_legacy_links(self):
         self.login()
-        for query in ('year=2026&month=9', 'year=2026&open_month=9'):
-            response = self.client.get('/ao-tool/church-status?' + query)
-            self.assertEqual(response.status_code, 200)
-            html = response.get_data(as_text=True)
-            self.assertEqual(html.count('class="btn-secondary ui-month-toggle"'), 1)
-            self.assertIn('<b>September 2026</b>', html)
-            self.assertIn('<option value="9" selected>September</option>', html)
-            self.assertIn('id="month-9" class="ui-month-body" style="display:block', html)
+        names = ('January', 'February', 'March', 'April', 'May', 'June',
+                 'July', 'August', 'September', 'October', 'November', 'December')
+        for year, suffix, expanded in ((2026, '', None), (2025, '', None),
+                                       (2026, '&month=9', 9),
+                                       (2026, '&open_month=9', 9),
+                                       (2026, '&open_month=13', None)):
+            with self.subTest(year=year, suffix=suffix):
+                response = self.client.get(f'/ao-tool/church-status?year={year}{suffix}')
+                self.assertEqual(response.status_code, 200)
+                html = response.get_data(as_text=True)
+                self.assertEqual(html.count('class="btn-secondary ui-month-toggle"'), 12)
+                self.assertIn(f'<option value="{year}" selected>{year}</option>', html)
+                self.assertNotIn('id="churchReportingMonth"', html)
+                for month, name in enumerate(names, 1):
+                    self.assertIn(f'<b>{name} {year}</b>', html)
+                    display = 'block' if month == expanded else 'none'
+                    self.assertIn(f'id="month-{month}" class="ui-month-body" style="display:{display}', html)
         self.google.assert_not_called()
 
     def test_normal_login_and_page_flows_use_sqlite(self):
