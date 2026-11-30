@@ -485,3 +485,34 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 }
 .race-app.reduced-motion #round-reveal .winner-portrait img{animation:none}
 @media(prefers-reduced-motion:reduce){.race-app #round-reveal .winner-portrait img{animation:none}}
+
+/* Give the fixed road the empty space that previously sat below option D.
+   The answer deck starts lower, overlaps the road slightly, and grows
+   downwards for multiline choices. Never size the road from answer content. */
+.race-app .race-screen[data-phase]{--answer-overlap:8px;--answer-budget:258px;--hud-budget:64px}
+.race-app .race-screen[data-phase] .race-stage{
+ flex:0 0 auto;
+ height:clamp(350px,calc(100svh - var(--race-bar) - var(--hud-budget) - var(--answer-budget) + var(--answer-overlap)),650px);
+ min-height:0;
+}
+.race-app .race-screen[data-phase] .answers{
+ flex:0 0 auto;margin-top:calc(-1 * var(--answer-overlap));min-height:0;
+ padding:8px 8px 5px;background:transparent;align-items:stretch;
+}
+.race-app .race-screen[data-phase] .answer{
+ min-width:0;white-space:normal;align-items:center;height:auto;overflow-wrap:anywhere;
+}
+.race-app .race-screen[data-phase] .answer span{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.race-app .race-screen[data-phase] .answer-status{flex:0 0 auto;min-height:0;padding:2px 8px 5px;line-height:1.2}
+.race-app .race-screen[data-phase] .answer-status:empty{display:none}
+.race-app .race-screen[data-phase="powerups"] .answers,
+.race-app .race-screen[data-phase] .answers[data-phase="frozen"]{min-height:var(--answer-budget);grid-template-columns:minmax(0,1fr)}
+.race-app .race-screen[data-phase="effects"] .answers{padding:0;margin-top:0;min-height:0}
+@media(min-width:700px){
+ .race-app .race-screen[data-phase]{--answer-budget:184px;--hud-budget:70px}
+ .race-app .race-screen[data-phase] .answers{padding:10px 12px 6px}
+}
+@media(max-height:500px){
+ .race-app .race-screen[data-phase]{--answer-budget:122px;--hud-budget:52px}
+ .race-app .race-screen[data-phase] .race-stage{height:clamp(255px,calc(100svh - var(--race-bar) - var(--hud-budget) - var(--answer-budget) + var(--answer-overlap)),350px)}
+}
