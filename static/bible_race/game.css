@@ -379,3 +379,38 @@ body.race-app,body.games-hub{-webkit-text-size-adjust:100%;text-size-adjust:100%
 .race-app .power-note.success{background:#e54a42;color:white;border-color:#8f2028}
 .race-app .power-note.shield{background:#fff0ac;color:#634411;border-color:#b38329}
 @media(max-height:500px){.race-app .opponent{min-height:30px;max-height:36px}.race-app .opponent .face{width:22px;height:22px}.race-app .opponents:has(.opponent:nth-child(6)) .opponent{min-height:28px}.race-app .opponents:has(.opponent:nth-child(6)) .face{width:20px;height:20px}}
+
+/* The road begins immediately below the HUD in the power-up/effects stages.
+   Reuse the otherwise inactive multiple-choice area for the phase prompt. */
+.race-app .question-dock[hidden],.race-app .answer-status[hidden]{display:none!important}
+.race-app .power-phase-panel{grid-column:1/-1;min-width:0;background:linear-gradient(135deg,#fffdf0,#ffe5a1);border:2px solid #17415b;border-radius:13px;padding:10px 12px;color:#143850}
+.race-app .power-phase-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;font-family:"Bangers",cursive;font-size:1.35rem;letter-spacing:.03em}
+.race-app .power-phase-heading .phase-clock{position:static;flex:none}
+.race-app .phase-clock.power-clock-urgent{background:#a52e22;color:#fff}
+.race-app .power-phase-message{font-weight:800;font-size:1rem;line-height:1.25;margin:7px 0 3px}
+.race-app .power-phase-message.danger{color:#9d1925}
+.race-app .power-phase-message.success{color:#a51e27}
+.race-app .power-phase-help{font-size:.83rem;line-height:1.3;margin:0;color:#315268}
+/* Mobile-style attack toasts: overlay the lower-right of the actual map,
+   without changing road/answer dimensions or intercepting player taps. */
+.race-app .race-stage .power-notifications{position:absolute;right:8px;bottom:9px;width:min(66%,265px);max-height:75%;overflow:hidden;background:transparent;padding:0;gap:4px;z-index:12;pointer-events:none}
+.race-app .race-stage .power-notifications[hidden]{display:none!important}
+.race-app .race-stage .power-note{max-width:100%;font-size:clamp(.72rem,2.6vw,.88rem);padding:5px 8px;box-shadow:0 2px 5px #142e4188;pointer-events:none;animation:race-toast-in .2s ease-out;transition:opacity .25s ease,transform .25s ease}
+.race-app .race-stage .power-note.toast-leaving{opacity:0;transform:translateX(12px)}
+@keyframes race-toast-in{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}
+.race-app.reduced-motion .power-note{animation:none;transition:none}
+@media(prefers-reduced-motion:reduce){.race-app .power-note{animation:none;transition:none}}
+
+/* The only intermission clock floats on the road, clear of the zone label and controls. */
+.race-app .race-stage .map-phase-clock{position:absolute;top:43px;left:50%;transform:translateX(-50%);z-index:6;pointer-events:none;box-shadow:0 2px 5px #123b5677;padding:3px 10px;font-size:1.05rem}
+.race-app .map-phase-clock[hidden],.race-app .answers[hidden]{display:none!important}
+.race-app .power-phase-panel{border:0;background:none;border-radius:0;padding:4px 8px;text-align:center}
+.race-app .power-phase-message{margin:0 0 3px}
+@media(max-height:500px){.race-app .race-stage .map-phase-clock{top:36px;font-size:.85rem}}
+/* Stronger final-champion jump, with a visible landing and lift. */
+.race-app .winner-portraits figure{padding-top:18px}
+.race-app .winner-portraits img{animation:champion-jump .9s ease-in-out infinite;transform-origin:50% 100%;will-change:transform}
+.race-app .winner-portraits figure:nth-child(even) img{animation-delay:-.45s}
+@keyframes champion-jump{0%,100%{transform:translateY(0) scale(1,1)}12%{transform:translateY(0) scale(1.09,.91)}48%{transform:translateY(-21%) scale(.98,1.05) rotate(-3deg)}70%{transform:translateY(-10%) scale(1,1) rotate(2deg)}88%{transform:translateY(0) scale(1.08,.92)}}
+.race-app.reduced-motion .winner-portraits img{animation:none;will-change:auto}
+@media(prefers-reduced-motion:reduce){.race-app .winner-portraits img{animation:none;will-change:auto}}

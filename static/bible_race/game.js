@@ -11,7 +11,8 @@
  const zoneFor=level=>envs.findIndex(e=>level>=e.min&&level<=e.max);
  let boot,csrf='',me=null,state=null,socket=null,view='',busy=false,selected='lion',targetPower=null,basePerf=0,baseServer=0,noticeTimer,phaseKey='',tickKey='',polling=false,lastVersion=-1,lastMatch='',network='Connecting',invite=new URL(location.href).searchParams.get('room')||'',lastOnline=performance.now(),recoveryContinue=null;
  const seenEffects=new Set();
- let powerPending=null,powerError='',powerRound='',railKey='';
+ let powerPending=null,powerError='',powerRound='',railKey='',toastRound='';
+ const shownPowerToasts=new Set();
  const powerTypes=['freeze','backward','shield'];
  const powerName=type=>({freeze:'Freeze',backward:'Backward',shield:'Shield'}[type]||'Power-up');
  function notice(message){const dialog=$('#modal');if(dialog?.open){let status=dialog.querySelector('.race-modal-notice');if(!status){status=document.createElement('p');status.className='race-modal-notice';status.setAttribute('role','alert');$('#modal-body').append(status)}status.textContent=message;return}$('#notice').textContent=message;$('#notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#notice').hidden=true,5000)}
@@ -137,11 +138,34 @@
  function lobby(){nav('lobby');audio.setMode('menu');const room=state.room;app.innerHTML=`<section class="panel"><div class="lobby-top"><p class="eyebrow">WAITING ROOM</p><button class="quiet" data-action="leave">Leave room</button></div><h1 class="lobby-name" id="lobby-name"></h1><p class="muted" id="lobby-count"></p><div id="lobby-players" class="lobby-players"></div><div id="join-requests"></div><div id="owner-controls"></div><div class="lobby-actions"><button class="primary" id="ready-button"></button><button class="gold" id="start-button" hidden>Start race</button></div><p class="network-label" id="network-label">Connecting</p><section class="chat"><h2>Room chat</h2><div id="chat-log" class="chat-log" role="log" aria-live="polite"></div><form class="chat-form" id="chat-form"><input name="message" aria-label="Message to your room" placeholder="Say hello to your fellow racers…" required maxlength="240" autocomplete="off"><button>Send</button></form></section></section>`;
   $('#ready-button').onclick=()=>act('player_ready',{ready:!state.me.ready});$('#start-button').onclick=()=>start();$('#chat-form').onsubmit=e=>{e.preventDefault();const input=e.target.elements.message;const message=input.value;run(async()=>{await actRequest('lobby_message',{message});input.value=''})};updateLobby();
  }
+ function renderLobbyPlayers(room){
+  const list=$('#lobby-players'),existing=new Map(Array.from(list.children,n=>[n.dataset.playerId,n]));
+  const desired=new Set(room.players.map(p=>p.id));
+  for(const node of Array.from(list.children))if(!desired.has(node.dataset.playerId))node.remove();
+  const setText=(el,value)=>{if(el.textContent!==value)el.textContent=value};
+  room.players.forEach((p,i)=>{
+   let card=existing.get(p.id);
+   if(!card){
+    card=document.createElement('div');card.className='lobby-player';card.dataset.playerId=p.id;
+    card.innerHTML='<img alt=""><div><strong></strong><small class="lobby-connection"></small><small class="lobby-readiness"></small></div>';
+   }
+   // Do not remove/reinsert an unchanged card or restart its image request.
+   if(list.children[i]!==card)list.insertBefore(card,list.children[i]||null);
+   card.classList.toggle('ready',p.ready);
+   const img=card.querySelector('img'),src=sprite(p),name=card.querySelector('strong');
+   if(img.getAttribute('src')!==src)img.src=src;
+   if(img.alt!==p.character)img.alt=p.character;
+   if(name.title!==p.nickname)name.title=p.nickname;
+   setText(name,p.nickname+(p.id===state.me.id?' · YOU':''));
+   setText(card.querySelector('.lobby-connection'),(p.is_owner?'Room creator · ':'')+(p.connected?'Connected':'Reconnecting'));
+   const readiness=card.querySelector('.lobby-readiness');readiness.classList.toggle('ready-label',p.ready);setText(readiness,p.ready?'Ready!':'Getting ready');
+  });
+ }
  function updateLobby(){const room=state.room;$('#lobby-name').textContent=room.name;$('#lobby-count').textContent=`${room.players.length} / 8 racers · First to Level 20`;
-  $('#lobby-players').innerHTML=room.players.map(p=>`<div class="lobby-player ${p.ready?'ready':''}"><img src="${sprite(p)}" alt="${esc(p.character)}"><div><strong title="${esc(p.nickname)}">${esc(p.nickname)}${p.id===state.me.id?' · YOU':''}</strong><small>${p.is_owner?'Room creator · ':''}${p.connected?'Connected':'Reconnecting'}</small><small class="${p.ready?'ready-label':''}">${p.ready?'Ready!':'Getting ready'}</small></div></div>`).join('');
+  renderLobbyPlayers(room);
   const controls=$('#owner-controls');if(room.is_owner){if(!$('#share-room')){controls.innerHTML=`<div class="owner-controls"><div>Invite friends · <strong class="room-code">${esc(room.code)}</strong></div><div class="invite-row"><input id="invite-url" readonly aria-label="Unique room invitation link"><button id="copy-room" aria-label="Copy invitation link">Copy</button></div><button class="gold" id="share-room">Share room</button><label>Question level<select id="question-mode">${Object.entries(modes).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label></div>`;$('#copy-room').onclick=()=>copy($('#invite-url').value);$('#share-room').onclick=async()=>{const url=$('#invite-url').value;try{if(navigator.share)await navigator.share({title:'Bible Race (Beta)',text:`Join ${state.room.name} and race with me!`,url});else await copy(url)}catch(e){if(e.name!=='AbortError')await copy(url)}};$('#question-mode').onchange=e=>act('set_question_mode',{question_mode:e.target.value})}$('#invite-url').value=new URL(room.invite_path,location.origin).href;$('#question-mode').value=room.question_mode}else controls.innerHTML='';
   const requests=$('#join-requests');
-  requests.innerHTML=room.is_owner&&room.join_requests?.length?`<section class="join-request-panel"><h2>Requests to join</h2>${room.join_requests.map(r=>`<div class="request-row"><img src="${r.photo}" alt=""><strong>${esc(r.name)}</strong><div><button class="primary" data-review="${r.id}" data-accept="true">Accept</button><button class="quiet" data-review="${r.id}" data-accept="false">Decline</button></div></div>`).join('')}</section>`:'';
+  const requestMarkup=room.is_owner&&room.join_requests?.length?`<section class="join-request-panel"><h2>Requests to join</h2>${room.join_requests.map(r=>`<div class="request-row"><img src="${r.photo}" alt=""><strong>${esc(r.name)}</strong><div><button class="primary" data-review="${r.id}" data-accept="true">Accept</button><button class="quiet" data-review="${r.id}" data-accept="false">Decline</button></div></div>`).join('')}</section>`:'';if(requests.dataset.markup!==requestMarkup){requests.dataset.markup=requestMarkup;requests.innerHTML=requestMarkup}
   requests.querySelectorAll('[data-review]').forEach(button=>button.onclick=()=>run(async()=>{const result=await request('review-join',{request_id:button.dataset.review,accept:button.dataset.accept==='true'});accept(result.state)}));
   $('#start-button').hidden=!room.is_owner;$('#start-button').disabled=room.players.filter(p=>p.ready&&p.connected).length<2;$('#ready-button').textContent=state.me.ready?'Ready! · Tap to undo':"I’m ready";
   const log=$('#chat-log'),nearBottom=log.scrollHeight-log.scrollTop-log.clientHeight<40;const html=room.chat.map(m=>`<p class="chat-line"><strong>${esc(m.nickname)}</strong> ${esc(m.message)}</p>`).join('');if(log.innerHTML!==html){log.innerHTML=html;if(nearBottom)log.scrollTop=log.scrollHeight}$('#network-label').textContent=network;
@@ -149,7 +173,7 @@
  function start(){const excluded=state.room.players.filter(p=>!p.ready||!p.connected);if(excluded.length){modal(`<h2>Start with ready racers?</h2><p>These players will be removed from this race: ${excluded.map(p=>esc(p.nickname)).join(', ')}.</p><button id="start-confirm" class="primary wide">Start with ready players</button>`);$('#start-confirm').onclick=()=>{closeModal();act('start_match',{exclude_players:excluded.map(p=>p.id)})}}else act('start_match')}
  async function actRequest(action,extra={}){const match=state?.room.match;const result=await request('action',{action,match_id:match?.id,round_id:match?.round_id,...extra});if(result.state)accept(result.state);else{state=null;lastVersion=-1;disconnect();home();if(result.notice)notice(result.notice)}}
  function act(action,extra={}){run(()=>actRequest(action,extra))}
- function race(){nav('race');railKey='';app.innerHTML=`<section class="race-screen"><div class="race-hud"><div><div class="level-hud" id="level-hud"></div><div class="match-hud">Match <strong id="match-clock"></strong></div></div><button class="quiet" id="race-sound" aria-label="Sound settings">♫</button><button class="quiet" data-action="leave">Leave</button></div><section id="question-dock" class="question-dock" aria-live="polite"></section><div class="race-stage" id="race-stage"><div id="finish-gate" class="finish-gate" hidden></div><div class="zone-label" id="zone-label"></div><div class="powers" id="powers"></div><div id="track"></div><div class="opponents" id="opponents" aria-label="Other racers and power-up targets"></div></div><div id="power-notifications" class="power-notifications" role="status" aria-live="polite" hidden></div><div class="answers" id="answers"></div><div class="answer-status" id="answer-status" role="status"></div><section class="round-reveal" id="round-reveal" aria-live="polite" hidden></section></section>`;$('#race-sound').onclick=settings;updateRace(true)}
+ function race(){nav('race');railKey='';app.innerHTML=`<section class="race-screen"><div class="race-hud"><div><div class="level-hud" id="level-hud"></div><div class="match-hud">Match <strong id="match-clock"></strong></div></div><button class="quiet" id="race-sound" aria-label="Sound settings">♫</button><button class="quiet" data-action="leave">Leave</button></div><section id="question-dock" class="question-dock" aria-live="polite"></section><div class="race-stage" id="race-stage"><div id="finish-gate" class="finish-gate" hidden></div><div class="zone-label" id="zone-label"></div><strong id="map-phase-clock" class="phase-clock map-phase-clock" aria-label="Phase countdown" hidden></strong><div class="powers" id="powers"></div><div id="track"></div><div class="opponents" id="opponents" aria-label="Other racers and power-up targets"></div><div id="power-notifications" class="power-notifications" role="status" aria-live="polite" aria-atomic="false" hidden></div></div><div class="answers" id="answers"></div><div class="answer-status" id="answer-status" role="status"></div><section class="round-reveal" id="round-reveal" aria-live="polite" hidden></section></section>`;$('#race-sound').onclick=settings;updateRace(true)}
  function canChoosePower(m,p){return m.phase==='powerups'&&!p.choice&&!powerPending&&isOnline()&&now()<Math.min(m.phase_deadline,m.deadline)}
  function powerRoundKey(m){return m.id+':'+m.round_id}
  function resetPowerRound(m){
@@ -228,37 +252,48 @@
    setText(b.querySelector('.op-level'),'Lv '+o.level+(o.frozen?' ❄':o.shield?' ◇':''));
   }
  }
+ function powerPrompt(m,p,players){
+  const name=id=>players.find(o=>o.id===id)?.nickname||'an opponent';
+  if(!isOnline())return {kind:'danger',text:'Reconnecting… Power-ups are disabled.'};
+  if(powerError)return {kind:'danger',text:powerError};
+  if(p.choice&&p.choice.type!=='skip')return {kind:'success',text:p.choice.type==='shield'?'Shield selected · activates when timer ends':powerName(p.choice.type)+' selected · '+name(p.choice.target)};
+  if(powerPending)return {kind:'info',text:'Sending '+powerName(powerPending.type)+'…'};
+  if(targetPower)return {kind:'info',text:'Tap a shaking player to use '+powerName(targetPower)};
+  return {kind:'info',text:'Choose a power-up, then tap an opponent.'};
+ }
  function powerMessages(m,p,players){
   const messages=[],name=id=>players.find(o=>o.id===id)?.nickname||'A racer';
-  const effects=m.effects||[];
-  if(m.phase==='powerups'){
-   if(p.choice&&p.choice.type!=='skip'){
-    messages.push({kind:'success',text:p.choice.type==='shield'?'Shield selected · activates when timer ends':powerName(p.choice.type)+' selected · '+name(p.choice.target)});
-   }else if(powerPending)messages.push({kind:'info',text:'Sending '+powerName(powerPending.type)+'…'});
-   else if(targetPower)messages.push({kind:'info',text:'Tap a shaking player to use '+powerName(targetPower)});
-   else messages.push({kind:'info',text:'Choose a power-up, then tap an opponent.'});
-   if(powerError)messages.push({kind:'danger',text:powerError});
-  }
-  // These are server-confirmed events, not predictions. Keep them visible
-  // through the question and reveal, and clear them with the next round.
-  for(const e of effects){
+  for(const e of m.effects||[]){
+   const key=[e.source,e.target,e.type,e.blocked].join(':');
    if(e.target===p.id&&e.source!==p.id){
-    if(e.blocked)messages.push({kind:'shield',text:'Your Shield blocked '+name(e.source)+"'s "+powerName(e.type)+'!'});
-    else messages.push({kind:'danger',text:name(e.source)+(e.type==='freeze'?' froze you!':' pushed you backward!')});
+    if(e.blocked)messages.push({key,kind:'shield',text:'Your Shield blocked '+name(e.source)+"'s "+powerName(e.type)+'!'});
+    else messages.push({key,kind:'danger',text:name(e.source)+(e.type==='freeze'?' froze you!':' pushed you backward!')});
    }else if(e.source===p.id){
-    if(e.type==='shield')messages.push({kind:'shield',text:'Your Shield is active!'});
-    else if(e.blocked)messages.push({kind:'shield',text:name(e.target)+' blocked your '+powerName(e.type)+'!'});
-    else messages.push({kind:'success',text:e.type==='freeze'?'You froze '+name(e.target)+'!':'You pushed '+name(e.target)+' backward!'});
+    if(e.type==='shield')messages.push({key,kind:'shield',text:'Your Shield is active!'});
+    else if(e.blocked)messages.push({key,kind:'shield',text:name(e.target)+' blocked your '+powerName(e.type)+'!'});
+    else messages.push({key,kind:'success',text:e.type==='freeze'?'You froze '+name(e.target)+'!':'You pushed '+name(e.target)+' backward!'});
    }
   }
   return messages;
  }
  function renderPowerNotifications(){
   const box=$('#power-notifications');if(!box||!state?.room?.match)return;
-  const m=state.room.match,p=state.me,messages=powerMessages(m,p,state.room.players);
-  const signature=JSON.stringify(messages);
-  if(box.dataset.messages!==signature){box.dataset.messages=signature;box.innerHTML=messages.map(msg=>`<div class="power-note ${msg.kind}">${esc(msg.text)}</div>`).join('')}
-  box.hidden=!messages.length;
+  const m=state.room.match,p=state.me,round=powerRoundKey(m);
+  if(toastRound!==round){toastRound=round;shownPowerToasts.clear();box.replaceChildren();box.hidden=true}
+  // Only new server-confirmed events create a toast. Repeated socket/poll
+  // snapshots and question transitions must not restart its lifetime.
+  if(!['effects','question'].includes(m.phase))return;
+  for(const msg of powerMessages(m,p,state.room.players)){
+   if(shownPowerToasts.has(msg.key))continue;
+   shownPowerToasts.add(msg.key);
+   const toast=document.createElement('div');toast.className='power-note '+msg.kind;toast.textContent=msg.text;
+   box.append(toast);box.hidden=false;
+   setTimeout(()=>{
+    if(!toast.isConnected)return;
+    toast.classList.add('toast-leaving');
+    setTimeout(()=>{toast.remove();if(!box.children.length)box.hidden=true},250);
+   },3500);
+  }
  }
  function updateRace(force=false){
   const room=state.room,m=room.match,p=state.me,key=m.id+':'+m.round_id+':'+m.phase;
@@ -288,14 +323,32 @@
   gate.innerHTML=`<strong>Through the gates!</strong><div class="gate-walkers">${winners.map((p,i)=>`<div class="gate-walker" style="--walk-lane:${i-(winners.length-1)/2};--walk-delay:-${elapsed}ms"><img src="${sprite(p,'turning')}" alt="${esc(p.nickname)} entering the destination"></div>`).join('')}</div>`;
  }
  function renderQuestion(){const m=state.room.match,q=m.question,p=state.me,dock=$('#question-dock');let content='';
-  if(m.phase==='powerups')content=`<p class="question-text">Power-up time!</p><p class="phase-message">Choose one power-up, or save it for later.</p>`;
-  else if(m.phase==='effects')content='<p class="question-text">Get ready for your question…</p>';
-  else if(m.phase==='question')content=`${p.frozen?`<div class="freeze-notice"><img class="frozen-hero" src="${sprite(p,'frozen')}" alt="Your racer is frozen"><div><strong>You're frozen!</strong><span>This question won't count as missed.</span></div></div>`:''}<p class="question-text">${esc(q.question)}</p>`;
+  dock.hidden=['powerups','effects'].includes(m.phase);
+  $('#map-phase-clock').hidden=!dock.hidden;
+  if(dock.hidden){dock.innerHTML='';renderRoundCelebration();return}
+  if(m.phase==='question')content=`${p.frozen?`<div class="freeze-notice"><img class="frozen-hero" src="${sprite(p,'frozen')}" alt="Your racer is frozen"><div><strong>You're frozen!</strong><span>This question won't count as missed.</span></div></div>`:''}<p class="question-text">${esc(q.question)}</p>`;
   else if(['reveal','movement','gate_walk'].includes(m.phase)&&q)content=`<p class="question-text">${m.phase==='gate_walk'?'The finish line is yours!':`${'ABCD'[q.correct_index]} · ${esc(q.options[q.correct_index])}`}</p>`;
   const label=m.phase==='question'?q.category:m.phase==='reveal'?'Answer revealed':m.phase==='movement'?'Moving along the road':m.phase==='gate_walk'?'The finish line':'Get ready';
   dock.innerHTML=`<div class="phase-line"><span>${esc(label)}</span><strong class="phase-clock" id="phase-clock"></strong></div>${content}`;renderRoundCelebration();
  }
- function renderAnswers(){const m=state.room.match,q=m.question,p=state.me,open=m.phase==='question',revealed=q&&Number.isInteger(q.correct_index),container=$('#answers');const options=q?.options||['Your question is coming…','Get ready to answer','Everyone gets the same question','First to Level 20 wins'];
+ function renderAnswers(){const m=state.room.match,q=m.question,p=state.me,open=m.phase==='question',revealed=q&&Number.isInteger(q.correct_index),container=$('#answers');const intermission=['powerups','effects'].includes(m.phase),status=$('#answer-status');
+  status.hidden=intermission;
+  container.hidden=m.phase==='effects';
+  if(m.phase==='effects'){container.dataset.phase=m.phase;container.replaceChildren();return}
+  if(intermission){
+   const power=m.phase==='powerups';
+   const prompt=power?powerPrompt(m,p,state.room.players):{kind:'info',text:'Get ready for your question…'};
+   if(container.dataset.phase!==m.phase){
+    container.dataset.phase=m.phase;
+    container.innerHTML=`<section class="power-phase-panel"><p class="power-phase-message" id="power-phase-message"></p><p class="power-phase-help">Choose one power-up, or save it for later.</p></section>`;
+   }
+   const message=$('#power-phase-message');if(message.textContent!==prompt.text)message.textContent=prompt.text;
+   message.className='power-phase-message '+prompt.kind;
+   const timer=$('#map-phase-clock');timer.textContent=Math.max(0,Math.ceil(m.phase_deadline-now()))+' sec';
+   return;
+  }
+  container.dataset.phase=m.phase;
+  const options=q?.options||['Your question is coming…','Get ready to answer','Everyone gets the same question','First to Level 20 wins'];
   const html=options.map((answer,i)=>`<button class="answer ${p.answer?.choice===i?'selected':''} ${revealed&&q.correct_index===i?'correct':revealed&&p.answer?.choice===i?'wrong':''}" data-answer="${i}" ${!open||p.frozen||!isOnline()||now()>=m.phase_deadline?'disabled':''}><b>${'ABCD'[i]}</b><span>${esc(answer)}</span></button>`).join('');if(container.innerHTML!==html){container.innerHTML=html;container.querySelectorAll('[data-answer]').forEach(button=>button.onclick=()=>{audio.play('answer_selected');act('submit_answer',{choice:Number(button.dataset.answer)})})}
   $('#answer-status').textContent=!isOnline()?'Reconnecting… Answers are disabled.':open?p.frozen?'Frozen · no missed-answer penalty':p.answer?'Answer saved · You can change it until time runs out.':'Tap an answer to save it.':m.phase==='powerups'?p.choice?`${p.choice.type} locked in!`:targetPower?`Choose an opponent for ${targetPower}.`:'Power-ups resolve together when the timer ends.':m.phase==='movement'?'Your race continues…':'';
  }
@@ -311,7 +364,7 @@
   }
  }
  function phaseAudio(m){if(lastMatch!==m.id){lastMatch=m.id;seenEffects.clear()}const key=m.id+':'+m.round_id+':'+m.phase;if(seenEffects.has(key))return;seenEffects.add(key);if(m.phase==='powerups')audio.play('powerup_window_open',key);if(m.phase==='question')audio.play('question_appear',key);if(m.phase==='effects'){for(const e of m.effects){if(e.source!==state.me.id&&e.target!==state.me.id)continue;audio.play(e.blocked?'shield_block':e.type==='freeze'?'freeze_launch':e.type==='backward'?'backward_launch':'shield_activate',key+':'+e.source)}}if(m.phase==='reveal'){const result=m.results?.find(r=>r.player_id===state.me.id);audio.play(result?.status==='correct'?'correct_answer':result?.status==='wrong'?'wrong_answer':'answer_reveal',key);if(state.me.refreshed_powerup)notice(`${state.me.refreshed_powerup} restored!`)}if(m.phase==='movement')audio.play('move_forward',key)}
- function updateClocks(){if(view!=='race'||!state?.room.match)return;const m=state.room.match,remaining=Math.max(0,Math.ceil(m.deadline-now())),seconds=Math.max(0,Math.ceil(m.phase_deadline-now()));$('#match-clock').textContent=`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`;if($('#phase-clock'))$('#phase-clock').textContent=`${seconds} sec`;$('#question-dock').classList.toggle('urgent',m.phase==='question'&&seconds<=5);if(now()>=m.phase_deadline)document.querySelectorAll('[data-answer],[data-power],[data-target]').forEach(b=>b.disabled=true);else if(m.phase==='powerups')renderPowerControls();const key=m.round_id+':'+m.phase+':'+seconds;if(key!==tickKey){tickKey=key;if(seconds>0&&seconds<=5&&isOnline())audio.play(m.phase==='powerups'?'powerup_countdown':m.phase==='question'?'timer_urgent':'',key)}}
+ function updateClocks(){if(view!=='race'||!state?.room.match)return;const m=state.room.match,remaining=Math.max(0,Math.ceil(m.deadline-now())),seconds=Math.max(0,Math.ceil(m.phase_deadline-now()));$('#match-clock').textContent=`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`;for(const timer of [$('#phase-clock'),$('#map-phase-clock')])if(timer&&!timer.hidden){const value=`${seconds} sec`;if(timer.textContent!==value)timer.textContent=value}$('#question-dock').classList.toggle('urgent',m.phase==='question'&&seconds<=5);$('#map-phase-clock')?.classList.toggle('power-clock-urgent',m.phase==='powerups'&&seconds<=2);if(now()>=m.phase_deadline)document.querySelectorAll('[data-answer],[data-power],[data-target]').forEach(b=>b.disabled=true);else if(m.phase==='powerups')renderPowerControls();const key=m.round_id+':'+m.phase+':'+seconds;if(key!==tickKey){tickKey=key;if(seconds>0&&seconds<=5&&isOnline())audio.play(m.phase==='powerups'?'powerup_countdown':m.phase==='question'?'timer_urgent':'',key)}}
  function results(){nav('results');audio.setMode('menu');const room=state.room,m=room.match,winners=room.players.filter(p=>m.winners.includes(p.id)),first=winners[0];app.innerHTML=`<section class="panel"><div class="results-hero"><p class="eyebrow">THOSE WHO ENDURE SHALL WIN</p><div class="winner-portraits">${winners.map(p=>`<figure><img src="${sprite(p,'happy')}" alt="${esc(p.character)}"><figcaption>${esc(p.nickname)}</figcaption></figure>`).join('')}</div><h1 class="results-title">${winners.length>2?'Shared victory!':`${winners.map(p=>esc(p.nickname)).join(' & ')} ${winners.length>1?'share the victory!':'wins!'}`}</h1><p>${m.reason==='time_limit'?'Match time ended':m.reason==='finish_line'?'The finish line is yours!':m.reason==='question_bank_exhausted'?'All available questions completed':'Race ended by the room creator'}</p></div><div class="score-list">${[...room.players].sort((a,b)=>a.rank-b.rank).map(p=>`<div class="score-row"><b>#${p.rank}</b><img src="${p.photo}" alt="${esc(p.nickname)}"><div><strong>${esc(p.nickname)}${p.id===state.me.id?' · YOU':''}</strong><p>Level ${p.level} / 20 · ${p.correct} correct · ${p.wrong} wrong<br>${p.unanswered} missed · ${p.powerups_used} power-ups used</p></div></div>`).join('')}</div><div class="modal-actions">${room.is_owner?'<button class="primary" data-action="play_again">Play again</button><button data-action="return_lobby">Return to waiting room</button>':'<p class="muted">Your room creator can start a rematch or return everyone to the waiting room.</p>'}<button class="quiet" data-action="leave">Main menu</button><button class="quiet" data-go="scores">Check scores</button></div></section>`;audio.play(m.winners.includes(state.me.id)?'victory':'defeat',m.id+':finished');if(!audio.settings.reduced){const layer=document.createElement('div');layer.className='confetti';layer.innerHTML=Array.from({length:45},(_,i)=>`<i style="--x:${(i*37)%100}%;--d:${(i%7)*.12}s;--c:${['#ffe077','#65daca','#f392b0'][i%3]}"></i>`).join('');document.body.append(layer);setTimeout(()=>layer.remove(),5000)}}
  async function scores(){const data=await request('scores');nav('scores');app.innerHTML=`<section class="panel"><a class="back-link" href="#" data-go="${state?'return':'home'}">${state?'Return to your room':'Main menu'}</a><p class="eyebrow">FRIENDLY COMPETITION</p><h1>Race scoreboard</h1><p class="muted">Completed races only. Ranked by wins, best level, then total correct answers. Shared winners each receive a win.</p><div class="score-list">${data.players.length?data.players.map((p,i)=>`<div class="score-row"><b>${i+1}</b><img src="${p.photo}" alt="${esc(p.name)}"><div><strong>${esc(p.name)}</strong><p>${p.wins} wins · ${p.games} races · Best level ${p.best_level}<br>${p.correct} correct answers</p></div></div>`).join(''):'<p>Your first race is waiting. Complete a race to appear here!</p>'}</div><h2>Your recent races</h2>${data.history.map(h=>`<div class="history-item"><strong>${esc(h.room_name)}</strong><br>#${h.rank} · Level ${h.level} · ${h.correct} correct<br><span class="muted">${new Date(h.finished_at*1000).toLocaleString()}</span></div>`).join('')||'<p class="muted">No completed races yet.</p>'}</section>`}
  function rules(){modal('<h2>How to race</h2><p>Race with 2–8 friends from Level 0 to Level 20. You all get the same Bible question and 20 seconds to answer.</p><p><strong>Correct: +1 level.</strong> Wrong: −1 level. Every third missed question costs one level. You can change your answer before time runs out. Nobody goes below Level 0.</p><p>Before each question, you have 5 seconds to choose a power-up. Freeze stops an opponent answering once. Backward pushes them back one level. Shield blocks every incoming attack for that question. Choose an opponent on the right to attack.</p><p>Every 5 correct answers restores one spent power-up. Frozen questions do not count as missed.</p><p>First to Level 20 wins after movement resolves. The match lasts up to 30 minutes. Ties use level, then correct answers, then fewest missed questions. Equal records share victory. Answer speed earns no extra points.</p>')}
