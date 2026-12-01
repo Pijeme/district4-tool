@@ -1874,6 +1874,12 @@
     const notesTools=element("NotesTools");
     const notesModeSwitch=element("NotesModeSwitch"),notesFormatMode=element("NotesFormatMode"),notesKeyboardMode=element("NotesKeyboardMode");
     let notesMenuOpen=false,notesToolbarPointerUntil=0,notesSelecting=false,notesFormatting=false;
+    let notesSelectionSettleTimer=null,notesReferencePointerDuration=0,notesReferencePointerStart=0;
+    const notesNativeTouchSelection=()=>iosViewport&&!notesTyping&&!notesReadMode;
+    function notesScheduleSelectionTools(){
+        clearTimeout(notesSelectionSettleTimer);
+        notesSelectionSettleTimer=setTimeout(()=>{if(!notesSelecting)notesShowSelectionTools();},350);
+    }
     let notesToolPointer=null,notesToolPositionTimer=null;
     let notesModePointer=null,notesModePositionTimer=null;
     let notesTypingViewport=null,notesKeyboardClosing=null;
@@ -2007,6 +2013,7 @@
         control.value=key;
     }
     function notesCloseMenu(){
+        clearTimeout(notesSelectionSettleTimer);
         root.style.setProperty("--bs-notes-tools-clearance","0px");
         clearTimeout(notesToolPositionTimer);notesToolPointer=null;
         notesMenuOpen=false;notesTools.removeAttribute("data-open");
@@ -2067,13 +2074,16 @@
     });
     notesEditor.addEventListener("pointerdown",event=>{
         if(!event.isPrimary||event.button!==0)return;
-        notesSelecting=true;notesFormattingKeyboard(false);notesPaintFormattingSelection();
+        notesSelecting=true;clearTimeout(notesSelectionSettleTimer);
+        if(!notesNativeTouchSelection()){notesFormattingKeyboard(false);notesPaintFormattingSelection();}
     },true);
     for(const type of ["pointerup","pointercancel"])document.addEventListener(type,()=>{
-        if(!notesSelecting)return;notesSelecting=false;notesShowSelectionTools();
+        if(!notesSelecting)return;notesSelecting=false;
+        if(notesNativeTouchSelection())notesScheduleSelectionTools();else notesShowSelectionTools();
     },true);
     notesEditor.addEventListener("contextmenu",()=>{
-        notesSelecting=false;notesShowSelectionTools();
+        notesSelecting=false;
+        if(notesNativeTouchSelection())notesScheduleSelectionTools();else notesShowSelectionTools();
     });
     document.addEventListener("pointerdown",event=>{
         if(notesMenuOpen&&!notesTools.contains(event.target)&&!notesModeSwitch.contains(event.target)&&!notesEditor.contains(event.target))notesCloseMenu();
@@ -2494,15 +2504,16 @@
     });
     notesEditor.addEventListener("pointerleave",()=>{notesEditor.classList.remove("bs-notes-reference-hover");notesEditor.removeAttribute("title");});
     notesEditor.addEventListener("pointerdown",event=>{
-        clearTimeout(notesReferenceTimer);notesReferencePointer={x:event.clientX,y:event.clientY};
+        clearTimeout(notesReferenceTimer);notesReferencePointer={x:event.clientX,y:event.clientY};notesReferencePointerStart=performance.now();notesReferencePointerDuration=0;
     });
-    notesEditor.addEventListener("pointercancel",()=>{clearTimeout(notesReferenceTimer);notesReferencePointer=null;});
+    notesEditor.addEventListener("pointerup",()=>{notesReferencePointerDuration=performance.now()-notesReferencePointerStart;});
+    notesEditor.addEventListener("pointercancel",()=>{clearTimeout(notesReferenceTimer);notesReferencePointer=null;notesReferencePointerDuration=Infinity;});
     notesEditor.addEventListener("compositionstart",()=>{notesComposing=true;clearTimeout(notesReferenceTimer);});
     notesEditor.addEventListener("compositionend",()=>{notesComposing=false;});
     notesEditor.addEventListener("click",event=>{
         clearTimeout(notesReferenceTimer);
         const pointer=notesReferencePointer;notesReferencePointer=null;
-        if(notesComposing||event.detail>1||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||window.getSelection()?.toString()||
+        if((notesNativeTouchSelection()&&notesReferencePointerDuration>450)||notesComposing||event.detail>1||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||window.getSelection()?.toString()||
             (pointer&&Math.hypot(event.clientX-pointer.x,event.clientY-pointer.y)>6))return;
         const item=notesReferenceAt(event.clientX,event.clientY);
         if(!item)return;
@@ -2559,7 +2570,9 @@
             if(parent){const css=getComputedStyle(parent),family=css.fontFamily.split(",")[0].replace(/^["']|["']$/g,"");
                 if(notesFonts.includes(family))element("NotesFont").value=family;
                 notesDisplaySize(Math.round(parseFloat(css.fontSize)*.75*10)/10);}
-            if(!selection.isCollapsed){if(!notesSelecting)notesShowSelectionTools();}
+            if(!selection.isCollapsed){
+                if(notesNativeTouchSelection())notesScheduleSelectionTools();else if(!notesSelecting)notesShowSelectionTools();
+            }
             else if(performance.now()>=notesToolbarPointerUntil&&!notesTools.contains(document.activeElement))notesCloseMenu();
         }else if(performance.now()>=notesToolbarPointerUntil&&!notesTools.contains(document.activeElement))notesCloseMenu();
     });
