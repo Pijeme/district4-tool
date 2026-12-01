@@ -1889,6 +1889,68 @@
     // Keep selection tools outside the scrolling document, like the Bible tools.
     // Showing or dismissing them must not move the words under the user's finger.
     root.append(notesTools);
+    // iPad WebKit can retain a DOM selection without displaying native handles.
+    // These handles adjust the same Range used by existing formatting commands.
+    let notesHandleDrag=null;
+    const notesHandles=notesIsIPad?["start","end"].map(side=>{
+        const handle=document.createElement("div");
+        handle.hidden=true;handle.dataset.notesHandle=side;
+        handle.setAttribute("aria-label",side+" selection handle");
+        Object.assign(handle.style,{position:"fixed",width:"36px",height:"38px",zIndex:"2147483000",touchAction:"none",userSelect:"none",webkitUserSelect:"none",webkitTouchCallout:"none",cursor:"grab",transform:"translate(-50%,0)"});
+        const stem=document.createElement("span"),dot=document.createElement("span");
+        Object.assign(stem.style,{position:"absolute",left:"17px",top:"0",width:"2px",height:"12px",background:"#2864c5",pointerEvents:"none"});
+        Object.assign(dot.style,{position:"absolute",left:"8px",top:"10px",width:"20px",height:"20px",borderRadius:"50%",background:"#2864c5",border:"2px solid white",boxShadow:"0 1px 4px #0005",pointerEvents:"none"});
+        handle.append(stem,dot);document.body.append(handle);
+        handle.addEventListener("pointerdown",event=>{
+            if(!notesRange||notesRange.collapsed)return;
+            event.preventDefault();event.stopPropagation();clearTimeout(notesSelectionSettleTimer);
+            notesHandleDrag={side,id:event.pointerId,range:notesRange.cloneRange()};
+            handle.setPointerCapture(event.pointerId);
+        });
+        handle.addEventListener("pointermove",event=>{
+            if(notesHandleDrag?.id!==event.pointerId)return;
+            event.preventDefault();
+            const x=event.clientX,y=event.clientY-12;
+            let point=document.caretRangeFromPoint?.(x,y);
+            if(!point&&document.caretPositionFromPoint){
+                const caret=document.caretPositionFromPoint(x,y);
+                if(caret){point=document.createRange();point.setStart(caret.offsetNode,caret.offset);point.collapse(true);}
+            }
+            if(!point||!notesEditor.contains(point.startContainer))return;
+            const range=notesHandleDrag.range.cloneRange();
+            if(side==="start"){
+                const end=range.cloneRange();end.collapse(false);
+                if(point.compareBoundaryPoints(Range.START_TO_START,end)>=0)return;
+                range.setStart(point.startContainer,point.startOffset);
+            }else{
+                const start=range.cloneRange();start.collapse(true);
+                if(point.compareBoundaryPoints(Range.START_TO_START,start)<=0)return;
+                range.setEnd(point.startContainer,point.startOffset);
+            }
+            notesRange=range;notesRestoreNativeSelection();notesPaintFormattingSelection();
+        });
+        const finish=event=>{
+            if(notesHandleDrag?.id!==event.pointerId)return;
+            notesHandleDrag=null;notesScheduleSelectionTools();notesPositionHandles();
+        };
+        handle.addEventListener("pointerup",finish);handle.addEventListener("pointercancel",finish);handle.addEventListener("lostpointercapture",finish);
+        return handle;
+    }):[];
+    function notesPositionHandles(){
+        const active=notesIsIPad&&notesNativeTouchSelection()&&!element("NotesPanel").hidden&&!element("NotesWorkspace").hidden&&readerTab==="notes"&&notesRange&&!notesRange.collapsed&&notesEditor.contains(notesRange.commonAncestorContainer);
+        const rects=active?[...notesRange.getClientRects()].filter(rect=>rect.width>0&&rect.height>0):[];
+        const pane=element("Bible").getBoundingClientRect();
+        notesHandles.forEach((handle,index)=>{
+            const rect=index?rects.at(-1):rects[0];
+            const x=rect&&(index?rect.right:rect.left),y=rect&&rect.bottom;
+            handle.hidden=!rect||y<pane.top||y>pane.bottom||x<pane.left||x>pane.right;
+            if(!handle.hidden){handle.style.left=x+"px";handle.style.top=(y-2)+"px";}
+        });
+    }
+    element("Bible").addEventListener("scroll",notesPositionHandles,{passive:true});
+    window.addEventListener("resize",notesPositionHandles);
+    window.visualViewport?.addEventListener("resize",notesPositionHandles);
+    window.visualViewport?.addEventListener("scroll",notesPositionHandles);
     function notesFormattingKeyboard(active){
         notesFormatting=active;
         const suppress=active||!notesTyping;
@@ -1970,10 +2032,11 @@
         return true;
     }
     function notesPaintFormattingSelection(){
+        notesPositionHandles();
         if(!window.CSS?.highlights||typeof window.Highlight!=="function")return;
         const selection=window.getSelection();
         const nativeRange=selection?.rangeCount&&!selection.isCollapsed&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode)?selection.getRangeAt(0):null;
-        const visibleRange=notesIsIPad&&notesNativeTouchSelection()?(nativeRange||((notesMenuOpen&&notesFormatting)?notesRange:null)):((notesKeyboardClosing||(notesFormatting&&notesMenuOpen))?notesRange:null);
+        const visibleRange=notesIsIPad&&notesNativeTouchSelection()?(notesHandleDrag?notesRange:(nativeRange||((notesMenuOpen&&notesFormatting)?notesRange:null))):((notesKeyboardClosing||(notesFormatting&&notesMenuOpen))?notesRange:null);
         if(visibleRange&&!visibleRange.collapsed&&notesEditor.contains(visibleRange.commonAncestorContainer))CSS.highlights.set("sermon-format-selection",new Highlight(visibleRange));
         else CSS.highlights.delete("sermon-format-selection");
     }
@@ -2021,6 +2084,7 @@
         root.style.setProperty("--bs-notes-tools-clearance","0px");
         clearTimeout(notesToolPositionTimer);notesToolPointer=null;
         notesMenuOpen=false;notesTools.removeAttribute("data-open");
+        if(notesIsIPad&&notesNativeTouchSelection()){notesRange=null;notesHandles.forEach(handle=>{handle.hidden=true;});}
         notesTools.hidden=true;
         notesFormattingKeyboard(false);notesPaintFormattingSelection();
     }
@@ -2079,7 +2143,11 @@
     notesEditor.addEventListener("pointerdown",event=>{
         if(!event.isPrimary||event.button!==0)return;
         notesSelecting=true;clearTimeout(notesSelectionSettleTimer);
-        if(notesIsIPad&&notesNativeTouchSelection())notesPaintFormattingSelection();
+        if(notesIsIPad&&notesNativeTouchSelection()){
+            // A new tap starts a fresh selection; only handle drags extend it.
+            if(notesRange&&!notesRange.collapsed){window.getSelection()?.removeAllRanges();notesRange=null;notesCloseMenu();}
+            notesPaintFormattingSelection();
+        }
         if(!notesNativeTouchSelection()){notesFormattingKeyboard(false);notesPaintFormattingSelection();}
     },true);
     for(const type of ["pointerup","pointercancel"])document.addEventListener(type,()=>{
@@ -2091,7 +2159,7 @@
         if(notesNativeTouchSelection())notesScheduleSelectionTools();else notesShowSelectionTools();
     });
     document.addEventListener("pointerdown",event=>{
-        if(notesMenuOpen&&!notesTools.contains(event.target)&&!notesModeSwitch.contains(event.target)&&!notesEditor.contains(event.target))notesCloseMenu();
+        if(notesMenuOpen&&!notesTools.contains(event.target)&&!notesModeSwitch.contains(event.target)&&!notesEditor.contains(event.target)&&!event.target.closest?.("[data-notes-handle]"))notesCloseMenu();
     },true);
     document.addEventListener("keydown",event=>{if(event.key==="Escape"&&notesMenuOpen){event.preventDefault();event.stopPropagation();notesDismissSelection();}},true);
     const notesMenuVisibility=new MutationObserver(()=>{
@@ -2237,7 +2305,7 @@
             range[start?"setStart":"setEnd"](block,block.childNodes.length);return true;
         }
         if(!boundary(bookmark.start,true)||!boundary(bookmark.end,false))return;
-        notesRange=range;const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+        notesRange=range;const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);notesPositionHandles();
     }
     function notesRememberUndo(){
         const snapshot={html:notesEditor.innerHTML,selection:notesBookmark(),read:notesReadMode};
@@ -2567,11 +2635,12 @@
     });
     document.addEventListener("selectionchange",()=>{
         const selection=window.getSelection();
-        if(notesIsIPad&&notesNativeTouchSelection())notesPaintFormattingSelection();
+        if(notesHandleDrag)return;
         if(notesKeyboardClosing&&notesRange&&!notesRange.collapsed&&(!selection?.rangeCount||selection.isCollapsed||!notesEditor.contains(selection.anchorNode)||!notesEditor.contains(selection.focusNode)))return;
         if(selection?.rangeCount&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode)){
             if(notesMenuOpen&&selection.isCollapsed&&notesTools.contains(document.activeElement))return;
             notesRange=selection.getRangeAt(0).cloneRange();
+            if(notesIsIPad&&notesNativeTouchSelection())notesPaintFormattingSelection();
             const parent=selection.anchorNode.nodeType===Node.ELEMENT_NODE?selection.anchorNode:selection.anchorNode.parentElement;
             if(parent){const css=getComputedStyle(parent),family=css.fontFamily.split(",")[0].replace(/^["']|["']$/g,"");
                 if(notesFonts.includes(family))element("NotesFont").value=family;
