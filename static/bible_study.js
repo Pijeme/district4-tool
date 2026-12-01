@@ -1875,6 +1875,7 @@
     const notesModeSwitch=element("NotesModeSwitch"),notesFormatMode=element("NotesFormatMode"),notesKeyboardMode=element("NotesKeyboardMode");
     let notesMenuOpen=false,notesToolbarPointerUntil=0,notesSelecting=false,notesFormatting=false;
     let notesSelectionSettleTimer=null,notesReferencePointerDuration=0,notesReferencePointerStart=0;
+    const notesIsIPad=/iPad/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
     const notesNativeTouchSelection=()=>iosViewport&&!notesTyping&&!notesReadMode;
     function notesScheduleSelectionTools(){
         clearTimeout(notesSelectionSettleTimer);
@@ -1970,7 +1971,10 @@
     }
     function notesPaintFormattingSelection(){
         if(!window.CSS?.highlights||typeof window.Highlight!=="function")return;
-        if((notesKeyboardClosing||(notesFormatting&&notesMenuOpen))&&notesRange&&!notesRange.collapsed&&notesEditor.contains(notesRange.commonAncestorContainer))CSS.highlights.set("sermon-format-selection",new Highlight(notesRange));
+        const selection=window.getSelection();
+        const nativeRange=selection?.rangeCount&&!selection.isCollapsed&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode)?selection.getRangeAt(0):null;
+        const visibleRange=notesIsIPad&&notesNativeTouchSelection()?(nativeRange||((notesMenuOpen&&notesFormatting)?notesRange:null)):((notesKeyboardClosing||(notesFormatting&&notesMenuOpen))?notesRange:null);
+        if(visibleRange&&!visibleRange.collapsed&&notesEditor.contains(visibleRange.commonAncestorContainer))CSS.highlights.set("sermon-format-selection",new Highlight(visibleRange));
         else CSS.highlights.delete("sermon-format-selection");
     }
     function notesPositionTools(){
@@ -2075,6 +2079,7 @@
     notesEditor.addEventListener("pointerdown",event=>{
         if(!event.isPrimary||event.button!==0)return;
         notesSelecting=true;clearTimeout(notesSelectionSettleTimer);
+        if(notesIsIPad&&notesNativeTouchSelection())notesPaintFormattingSelection();
         if(!notesNativeTouchSelection()){notesFormattingKeyboard(false);notesPaintFormattingSelection();}
     },true);
     for(const type of ["pointerup","pointercancel"])document.addEventListener(type,()=>{
@@ -2562,6 +2567,7 @@
     });
     document.addEventListener("selectionchange",()=>{
         const selection=window.getSelection();
+        if(notesIsIPad&&notesNativeTouchSelection())notesPaintFormattingSelection();
         if(notesKeyboardClosing&&notesRange&&!notesRange.collapsed&&(!selection?.rangeCount||selection.isCollapsed||!notesEditor.contains(selection.anchorNode)||!notesEditor.contains(selection.focusNode)))return;
         if(selection?.rangeCount&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode)){
             if(notesMenuOpen&&selection.isCollapsed&&notesTools.contains(document.activeElement))return;
