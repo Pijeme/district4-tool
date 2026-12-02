@@ -18,6 +18,9 @@ class MediaStudioApiTests(unittest.TestCase):
         self.db.executemany("INSERT INTO sheet_accounts_cache VALUES (?,?,?,?,?,?)", [
             ("first","password","First","Pastor","01","1"),
             ("second","password","Second","Pastor","02","1"),
+            ("overseer","password","Overseer","Area Overseer",None,"1"),
+            ("aoalias","password","AO","AO",None,"1"),
+            ("noarea","password","No Area","Area Overseer",None,None),
             ("member","password","Member","Member","03","1")])
         from test_media_studio_lyrics import fixture
         import media_studio_lyrics
@@ -76,6 +79,30 @@ class MediaStudioApiTests(unittest.TestCase):
         deleted = self.post("/setlists/save", {"id":"test","base_version":1,"mutation_id":"m3","deleted":True},second)
         self.assertTrue(deleted.get_json()["setlist"]["deleted"])
 
+    def test_area_overseer_activation_and_scope(self):
+        import hashlib
+        import json
+        first = self.activate()
+        self.assertEqual(first["profile"]["account_id"], hashlib.sha256(json.dumps(["first", "01"], ensure_ascii=False).encode()).hexdigest())
+        ao = self.activate("overseer")
+        alias = self.activate("aoalias")
+        self.assertEqual(ao["profile"]["church_id"], "area:1")
+        self.assertEqual(self.post("/status", token=ao["token"]).status_code, 200)
+        self.assertEqual(self.post("/lyrics/manifest", token=alias["token"]).status_code, 200)
+        self.assertEqual(self.post("/activate", {"username":"overseer","password":"wrong","device_name":"PC"}).status_code, 401)
+        self.assertEqual(self.post("/activate", {"username":"noarea","password":"password","device_name":"PC"}).status_code, 401)
+        self.assertEqual(self.post("/activate", {"username":"member","password":"password","device_name":"PC"}).status_code, 401)
+        payload = {"id":"test", "base_version":0,"mutation_id":"ao1","setlist":{"name":"AO set","items":[]}}
+        self.assertEqual(self.post("/setlists/save", payload, ao["token"]).status_code, 200)
+        self.assertEqual(self.post("/setlists/list", token=first["token"]).get_json()["setlists"], [])
+        self.assertEqual(self.post("/setlists/list", token=alias["token"]).get_json()["setlists"], [])
+        self.db.execute("UPDATE sheet_accounts_cache SET position='  aO  ' WHERE username='overseer'")
+        self.assertEqual(self.post("/status", token=ao["token"]).status_code, 200)
+        self.db.execute("UPDATE sheet_accounts_cache SET age='2' WHERE username='aoalias'")
+        self.assertEqual(self.post("/status", token=alias["token"]).status_code, 401)
+        self.db.execute("UPDATE sheet_accounts_cache SET position='Member' WHERE username='overseer'")
+        self.assertEqual(self.post("/status", token=ao["token"]).status_code, 401)
+
 
     def test_lyrics_sync_auth_language_revision_and_pause(self):
         import media_studio_admin as admin
@@ -106,3 +133,4 @@ class MediaStudioApiTests(unittest.TestCase):
         self.assertEqual(self.post("/lyrics/manifest",token=token).status_code,403)
         self.assertEqual(self.post("/lyrics/download",body,token).status_code,403)
         self.assertFalse(self.post("/status",token=token).get_json()["library"]["distribution_enabled"])
+
