@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Master Lyrics Manager{% endblock %}
+{% block content %}
+<style>
+.ml{max-width:1100px;margin:16px auto;padding:15px;line-height:1.5}.ml-panel{border:1px solid #81928e66;border-radius:12px;margin:14px 0;padding:15px}.ml-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ml label{display:block;margin:10px 0}.ml input,.ml select,.ml textarea{max-width:100%;box-sizing:border-box}.ml textarea{width:100%;min-height:120px}.ml table{width:100%;border-collapse:collapse}.ml td,.ml th{border-bottom:1px solid #81928e55;padding:8px;text-align:left}.ml pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.ml button{margin:5px 0}.ml-scroll{overflow-x:auto}@media(max-width:680px){.ml-grid{grid-template-columns:1fr}}
+</style>
+<section class="ml">
+<p><a href="{{ url_for('media_studio_developer_page') }}">Media Studio Developer</a> · <a href="{{ url_for('media_studio_admin.index') }}">Master Lyrics</a></p>
+<h1>Master Lyrics Manager</h1>
+<p>Private staging library. Church distribution is disabled. Edits remain saved in SQLite across Drive refreshes.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if view == 'index' %}
+<div class="ml-panel">
+<h2>Pending submissions ({{ pending_count }})</h2>
+{% for row in queue %}<p><a href="{{ url_for('media_studio_admin.review_page',sid=row.id) }}">{{ row.title }}</a> — {{ row.username }} · {{ row.created }}</p>{% else %}<p>No pending submissions.</p>{% endfor %}
+{% if pending_count > 100 %}<p>Showing the oldest 100; review these to see more.</p>{% endif %}
+</div>
+<div class="ml-panel">
+<h2>Search songs ({{ total }})</h2>
+<p><a href="{{ url_for('media_studio_admin.editor') }}">Add new song</a></p>
+<form method="get">
+<label>Search title, artist or lyrics <input name="q" value="{{ q }}" maxlength="200"></label>
+<label>Language <select name="language"><option value="">All languages</option>{% for lang in languages %}<option {% if language==lang %}selected{% endif %}>{{ lang }}</option>{% endfor %}</select></label>
+<label>Artist <select name="artist"><option value="">All artists</option>{% for a in artists %}<option value="{{ a.artist_key }}" {% if artist==a.artist_key %}selected{% endif %}>{{ a.artist }}</option>{% endfor %}</select></label>
+<button type="submit">Search</button>
+</form>
+<div class="ml-scroll"><table><thead><tr><th>Title</th><th>Artist</th><th>Language</th><th></th></tr></thead><tbody>
+{% for s in songs %}<tr><td>{{ s.title }}</td><td>{{ s.artist }}</td><td>{{ s.language }}</td><td><a href="{{ url_for('media_studio_admin.editor',id=s.song_id) }}">View / edit</a></td></tr>{% else %}<tr><td colspan="4">No matching songs.</td></tr>{% endfor %}
+</tbody></table></div>
+<p>{% if page>1 %}<a href="{{ url_for('media_studio_admin.index',q=q,language=language,artist=artist,page=page-1) }}">Previous</a> · {% endif %}Page {{ page }}{% if page*50<total %} · <a href="{{ url_for('media_studio_admin.index',q=q,language=language,artist=artist,page=page+1) }}">Next</a>{% endif %}</p>
+</div>
+{% elif view == 'edit' %}
+<div class="ml-panel">
+<h2>{{ 'Edit song' if sid else 'Add new song' }}</h2>
+<form method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="id" value="{{ sid }}"><input type="hidden" name="revision" value="{{ rev }}">
+<label>Title <input name="title" required maxlength="300" value="{{ song.title }}"></label>
+<label>Artist <input name="artist" maxlength="300" value="{{ song.artist }}"></label>
+<label>Language <select name="language">{% for lang in languages %}<option {% if song.language==lang %}selected{% endif %}>{{ lang }}</option>{% endfor %}</select></label>
+<label>Song sections (one lyric line per line)<textarea name="sections" rows="18" required placeholder="[V1|verse|Verse 1]&#10;Lyrics here&#10;&#10;[C1|chorus|Chorus]&#10;Lyrics here">{{ sections }}</textarea></label>
+<p>Use a heading like [V1|verse|Verse 1] or [C1|chorus|Chorus]. The three fields are section ID, type and display label.</p>
+<label>Arrangement (section IDs in singing order, comma separated)<input name="arrangement" required value="{{ arrangement }}" placeholder="V1, C1, V2, C1"></label>
+<p>Original source: {{ song.sourceUrl|default('Not recorded',true) }}</p>
+<button type="submit">Save song</button>
+</form>
+</div>
+{% elif view == 'review' %}
+<div class="ml-panel">
+<h2>{{ song.title }} — {{ submission.state }}</h2>
+<p>Submitted by {{ submission.username }} · {{ song.artist }} · {{ song.language }}</p>
+{% if candidates %}
+<form method="get"><label>Compare with existing song <select name="target">{% for c in candidates %}<option value="{{ c.song_id }}" {% if target==c.song_id %}selected{% endif %}>{{ c.title }} — {{ c.artist }} (title {{ c.title_score }}%, lyrics {{ c.lyric_score }}%)</option>{% endfor %}</select></label><button type="submit">Compare</button></form>
+{% else %}<p>No automatic candidates. This does not prove uniqueness.</p>{% endif %}
+<div class="ml-grid"><div><h3>Submitted version</h3><pre>{{ sections }}</pre><p>Arrangement: {{ song.arrangement|join(', ') }}</p></div>
+<div><h3>Existing version</h3>{% if existing %}<strong>{{ existing.title }} — {{ existing.artist }}</strong><pre>{{ existing_sections }}</pre><p>Arrangement: {{ existing.arrangement|join(', ') }}</p>{% else %}<p>No selected song.</p>{% endif %}</div></div>
+{% if submission.state=='pending' %}
+<form method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="revision" value="{{ rev }}">
+<label>Review note <input name="note" maxlength="500"></label>
+<button name="decision" value="approve">Approve as separate song</button>
+{% if existing %}<button name="decision" value="replace" onclick="return confirm('Replace selected existing song content, keeping its ID?')">Merge by using submitted version</button>{% endif %}
+<button name="decision" value="reject">Reject</button>
+</form><p>Approval adds a private staging record, not distribution permission. A merge keeps the existing ID and stores the previous version in history.</p>
+{% endif %}</div>
+{% endif %}
+</section>
+{% endblock %}

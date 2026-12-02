@@ -15,3 +15,10 @@ All routes below are JSON POST under /api/v1/media-studio; except activate, requ
 On startup call status and reconcile setlists when online. On network/503 failure allow local offline work if previously activated. On 401 mark activation invalid and require reconnect for online operations; offline cached content cannot be remotely revoked while disconnected. Do not treat offline access as proof of current server authorization.
 
 Database files media_studio_accounts.db and media_studio_lyrics.db live under DATA_DIR (existing private persistent volume). Back up SQLite with its backup API, not a live file copy. No Drive writes are enabled. Legacy website password storage remains unchanged and should be migrated separately. Rate limits are 10 attempts per username and 120 per server-observed IP per ten-minute fixed window; configure trusted proxy/network limits for production as appropriate. No public song endpoint or desktop UI in this phase.
+
+## Private song submissions
+
+- /lyrics/submit: {request_id:"unique-operation-uuid",song:{title,artist,language,sections:[{id:"V1",type:"verse",label:"Verse 1",lyrics:["one lyric line"]}],arrangement:["V1"]}}. Always queues for private owner review; keep the local song available while pending. Retrying identical request returns same submission ID. Keep request_id stable in offline outbox. Do not retry with changed content under the same ID.
+- /lyrics/submission-status: {submission_id:"..."} returns state, result_song_id and review note for the authenticated submitting account only.
+- Approved and merged records are still private staging content. Do not infer distribution permission or automatically remove a local version. Retain local edits until the user explicitly chooses a replacement.
+- Owner dashboard: /ao-tool/media-studio/library/. Drive refresh preserves owner overrides and submission history in SQLite. No changes are written to Drive in this phase. Do not delete the live staging database or copy it while active.

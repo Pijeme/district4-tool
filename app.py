@@ -3041,6 +3041,10 @@ def _website_date_filter():
     return clauses, values
 
 
+from media_studio_admin import register_admin as register_media_studio_admin
+register_media_studio_admin(app, _require_website_owner, session)
+
+
 @app.get("/ao-tool/media-studio")
 def media_studio_developer_page():
     _require_website_owner()

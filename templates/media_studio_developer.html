@@ -39,6 +39,7 @@
   </div>
   <div class="ms-panel">
     <h2>Master Lyrics — administration</h2>
+    <p><a href="{{ url_for('media_studio_admin.index') }}">Open Master Lyrics Manager — search, add, edit and review submissions</a></p>
     <p><strong>Account API:</strong> Pastor account activation, device list and revocation, private versioned setlists. Desktop integration and live activation testing are still required.</p>
     <p class="ms-muted">Private staging only. Distribution is disabled until rights and church authentication are configured.</p>
     <p><strong>{{ lyrics_status.total }} songs</strong> · {{ lyrics_status.artists }} artist labels</p>
@@ -51,7 +52,7 @@
       <button type="submit" {% if lyrics_job.state == 'running' %}disabled{% endif %}>Import / refresh from private Google Drive</button>
     </form>
     {% if lyrics_job.state == 'running' %}<p>Import running. Refresh this page to check progress.</p>{% endif %}
-    <p class="ms-muted">The import validates SHA-256, schema, language counts, stable song IDs and arrangement references before replacing the staging snapshot in one transaction. No public lyrics endpoint exists.</p>
+    <p class="ms-muted">The import validates SHA-256, schema, language counts, stable song IDs and arrangement references before refreshing the staging snapshot in one transaction; owner edits and reviews are retained. No public lyrics endpoint exists.</p>
     <h3>Duplicate candidate check</h3>
     <form method="post" action="{{ url_for('media_studio_duplicates') }}">
       <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
@@ -63,7 +64,7 @@
     {% if duplicate_results is defined %}
       {% if duplicate_results %}<ul>{% for song in duplicate_results %}<li>{{ song.title }} — {{ song.artist }} ({{ song.language }}) · Title {{ song.title_score }}% / Lyrics {{ song.lyric_score }}%</li>{% endfor %}</ul>{% else %}<p>No candidates found. This is not proof of uniqueness.</p>{% endif %}
     {% endif %}
-    <ul><li>Share authorized songs in a central Master Lyrics library.</li><li>Check titles and normalized lyrics for exact and near duplicates; show existing and submitted versions.</li><li>If the contributor insists, keep their version available locally and queue it for owner review instead of merging it into the master list.</li><li>Future owner review: compare differences, approve a version, reject or merge explicitly.</li></ul>
+    <ul><li>Share authorized songs in a central Master Lyrics library.</li><li>Check titles and normalized lyrics for exact and near duplicates; show existing and submitted versions.</li><li>If the contributor insists, keep their version available locally and queue it for owner review instead of merging it into the master list.</li><li>Owner review: compare submitted and existing versions, approve a separate song, reject or merge explicitly.</li></ul>
   </div>
   <div class="ms-panel">
     <h2>Reserved phases — do not implement yet</h2>
@@ -71,6 +72,6 @@
     <details><summary>Live Mode</summary><p>Instant announcements, scrolling ticker, lower thirds, logo, countdown, announcements, welcome and standby screens. Instant ticker accessible from other modes.</p></details>
     <details><summary>Preparation, audio and remote operation</summary><p>Saved service schedules and preparation of songs, scriptures, presentations and media. Future audio mixer and IOWO Virtual Microphone. Optional local remote operator controls.</p></details>
   </div>
-  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Church device activation and versioned setlist endpoints are implemented; desktop integration, edits, review approval and lyrics downloads remain future phases.</p>
+  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Church device activation and versioned setlist endpoints are implemented; owner song editing and submission review are implemented; desktop integration and authorized lyrics downloads remain future phases.</p>
 </section>
 {% endblock %}

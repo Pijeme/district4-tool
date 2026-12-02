@@ -127,9 +127,12 @@ def install_import(manifest_raw, master_raw, path=None):
         db.execute("BEGIN IMMEDIATE")
         db.execute("DELETE FROM media_songs")
         db.executemany("INSERT INTO media_songs VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        from media_studio_admin import restore_overrides
+        restore_overrides(db)
         db.execute("INSERT OR REPLACE INTO media_import VALUES (1,?,?,?,0)",
                    (release, digest, datetime.now(timezone.utc).isoformat()))
-    return len(rows)
+        total = db.execute("SELECT count(*) FROM media_songs").fetchone()[0]
+    return total
 
 
 def import_from_drive(path=None):

@@ -255,6 +255,29 @@ def register_media_studio_routes(app, owner):
             row = db.execute("SELECT * FROM setlists WHERE account_key=? AND setlist_id=?", (key, sid)).fetchone()
         return jsonify(ok=True, setlist=setlist_view(row))
 
+    @api.post("/lyrics/submit")
+    def submit_song():
+        import media_studio_admin as admin
+        body=request.get_json()
+        try:
+            result=admin.submit(g.studio_profile["account_id"],g.studio_profile["username"],
+                                body.get("request_id"),body.get("song"))
+            return jsonify(ok=True,**result)
+        except ValueError as exc:
+            return error(str(exc),400)
+
+    @api.post("/lyrics/submission-status")
+    def submission_status():
+        import media_studio_admin as admin
+        sid=request.get_json().get("submission_id")
+        if not isinstance(sid,str) or not ID.fullmatch(sid):
+            return error("Invalid submission ID.",400)
+        try:
+            result=admin.submission_status(g.studio_profile["account_id"],sid)
+        except ValueError as exc:
+            return error(str(exc),503)
+        return jsonify(ok=True,submission=result) if result else error("Submission not found.",404)
+
     @api.post("/lyrics/download")
     def download():
         # Do not expose staged copyrighted lyrics until the owner has an
