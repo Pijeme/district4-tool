@@ -67,17 +67,19 @@ def register_media_studio_routes(app, owner):
         if len(rows) != 1:
             return None
         row = dict(rows[0])
-        if str(row.get("position") or "").strip().casefold() != "pastor":
+        role = str(row.get("position") or "").strip().casefold()
+        if role not in ("pastor", "area overseer", "ao"):
             return None
         username = str(row["username"]).strip().lower()
-        church_id = str(row.get("sex") or "").strip()
+        area = str(row.get("age") or "").strip()
+        church_id = str(row.get("sex") or "").strip() if role == "pastor" else "area:" + area if area else ""
         password = str(row.get("password") or "").strip()
         if not church_id or not password:
             return None
         key = hash_text(json.dumps([username, church_id], ensure_ascii=False))
         tag = hmac.new(secret(), ("media-studio-v1\0" + key + "\0" + password).encode(), hashlib.sha256).hexdigest()
         return {"account_id": key, "username": username, "church_id": church_id,
-                "area": str(row.get("age") or "").strip(), "name": str(row.get("name") or username),
+                "area": area, "name": str(row.get("name") or username),
                 "password": password, "credential_tag": tag}
 
     def profile_public(profile):
@@ -313,3 +315,4 @@ def register_media_studio_routes(app, owner):
         return jsonify(ok=True,release=release)
 
     app.register_blueprint(api)
+
