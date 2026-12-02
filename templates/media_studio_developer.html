@@ -39,6 +39,7 @@
   </div>
   <div class="ms-panel">
     <h2>Master Lyrics — administration</h2>
+    <p><strong>Account API:</strong> Pastor account activation, device list and revocation, private versioned setlists. Desktop integration and live activation testing are still required.</p>
     <p class="ms-muted">Private staging only. Distribution is disabled until rights and church authentication are configured.</p>
     <p><strong>{{ lyrics_status.total }} songs</strong> · {{ lyrics_status.artists }} artist labels</p>
     <ul>{% for language, count in lyrics_status.languages.items() %}<li>{{ language }}: {{ count }}</li>{% endfor %}</ul>
@@ -70,6 +71,6 @@
     <details><summary>Live Mode</summary><p>Instant announcements, scrolling ticker, lower thirds, logo, countdown, announcements, welcome and standby screens. Instant ticker accessible from other modes.</p></details>
     <details><summary>Preparation, audio and remote operation</summary><p>Saved service schedules and preparation of songs, scriptures, presentations and media. Future audio mixer and IOWO Virtual Microphone. Optional local remote operator controls.</p></details>
   </div>
-  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Desktop features, church authentication, edits, review approval and downloads remain future phases.</p>
+  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Church device activation and versioned setlist endpoints are implemented; desktop integration, edits, review approval and lyrics downloads remain future phases.</p>
 </section>
 {% endblock %}

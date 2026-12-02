@@ -1,0 +1,70 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from flask import Flask
+from media_studio_api import register_media_studio_routes, PREFIX
+
+
+class MediaStudioApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("CREATE TABLE sheet_accounts_cache(username,password,name,position,sex,age)")
+        self.db.executemany("INSERT INTO sheet_accounts_cache VALUES (?,?,?,?,?,?)", [
+            ("first","password","First","Pastor","01","1"),
+            ("second","password","Second","Pastor","02","1"),
+            ("member","password","Member","Member","03","1")])
+        self.app = Flask(__name__)
+        self.app.config.update(TESTING=True, SECRET_KEY="test-secret",
+                               MEDIA_STUDIO_AUTH_DATABASE=str(Path(self.tmp.name)/"accounts.db"))
+        register_media_studio_routes(self.app, self)
+        self.client = self.app.test_client()
+
+    def get_db(self):
+        return self.db
+
+    def sync_from_sheets_if_needed(self):
+        return {}
+
+    def post(self, path, payload=None, token=None):
+        return self.client.post(PREFIX+path, json=payload if payload is not None else {},
+                                headers={"Authorization":"Bearer "+token} if token else {})
+
+    def activate(self, user="first"):
+        response = self.post("/activate", {"username":user,"password":"password","device_name":"Laptop"})
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def test_scope_revocation_and_password_change(self):
+        self.assertEqual(self.post("/devices").status_code, 401)
+        self.assertEqual(self.post("/activate", {"username":"member","password":"password","device_name":"PC"}).status_code, 401)
+        first, other = self.activate(), self.activate("second")
+        second = self.activate()
+        self.assertEqual(len(self.post("/devices", token=first["token"]).get_json()["devices"]),2)
+        self.post("/deactivate", {"device_id":other["device_id"]}, first["token"])
+        self.assertEqual(self.post("/devices", token=other["token"]).status_code,200)
+        self.post("/deactivate", {"device_id":second["device_id"]}, first["token"])
+        self.assertEqual(self.post("/devices", token=second["token"]).status_code,401)
+        self.assertEqual(self.post("/lyrics/download", token=first["token"]).status_code,403)
+        self.db.execute("UPDATE sheet_accounts_cache SET password='changed' WHERE username='first'")
+        self.assertEqual(self.post("/devices", token=first["token"]).status_code,401)
+
+    def test_versioned_setlists_and_isolation(self):
+        token = self.activate()["token"]
+        second = self.activate()["token"]
+        other = self.activate("second")["token"]
+        payload = {"id":"test", "base_version":0,"mutation_id":"m1","setlist":{"name":"Sunday","items":["song1"]}}
+        saved = self.post("/setlists/save", payload, token)
+        self.assertEqual(saved.status_code,200)
+        self.assertEqual(self.post("/setlists/save", payload, token).get_json()["setlist"]["version"],1)
+        self.assertEqual(self.post("/setlists/list", token=other).get_json()["setlists"],[])
+        self.assertEqual(len(self.post("/setlists/list", token=second).get_json()["setlists"]),1)
+        stale = dict(payload, mutation_id="m2")
+        self.assertEqual(self.post("/setlists/save", stale, second).status_code,409)
+        deleted = self.post("/setlists/save", {"id":"test","base_version":1,"mutation_id":"m3","deleted":True},second)
+        self.assertTrue(deleted.get_json()["setlist"]["deleted"])
