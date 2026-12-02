@@ -3045,6 +3045,55 @@ from media_studio_admin import register_admin as register_media_studio_admin
 register_media_studio_admin(app, _require_website_owner, session)
 
 
+@app.get("/ao-tool/media-studio/maintenance")
+def media_studio_maintenance_page():
+    _require_website_owner()
+    import media_studio_maintenance as maintenance
+    if not session.get("website_activity_csrf"):
+        session["website_activity_csrf"] = secrets.token_urlsafe(32)
+    response=make_response(render_template("media_studio_maintenance.html",
+        backup=maintenance.status(),release=maintenance.latest_release(),csrf=session["website_activity_csrf"]))
+    response.headers["Cache-Control"]="private, no-store"
+    response.headers["X-Robots-Tag"]="noindex, nofollow"
+    return response
+
+
+@app.post("/ao-tool/media-studio/maintenance/backup")
+def media_studio_backup_now():
+    _require_website_owner(write=True)
+    import media_studio_maintenance as maintenance
+    maintenance.start_backup(force=True)
+    return redirect(url_for("media_studio_maintenance_page"))
+
+
+@app.get("/ao-tool/media-studio/maintenance/download/<name>")
+def media_studio_backup_download(name):
+    _require_website_owner()
+    from flask import send_file
+    import media_studio_maintenance as maintenance
+    if not maintenance.BACKUP_NAME.fullmatch(name):
+        abort(404)
+    path=maintenance.root()/name
+    if not path.is_file() or path.is_symlink():
+        abort(404)
+    response=send_file(path,as_attachment=True,download_name=name,conditional=False,max_age=0)
+    response.headers["Cache-Control"]="private, no-store"
+    response.headers["X-Robots-Tag"]="noindex, nofollow"
+    return response
+
+
+@app.post("/ao-tool/media-studio/maintenance/release")
+def media_studio_publish_release():
+    _require_website_owner(write=True)
+    import media_studio_maintenance as maintenance
+    try:
+        maintenance.publish_release({k:request.form.get(k,"") for k in ("version","url","sha256","notes")})
+        flash("Update metadata published.","success")
+    except ValueError as exc:
+        flash(str(exc),"error")
+    return redirect(url_for("media_studio_maintenance_page"))
+
+
 @app.get("/ao-tool/media-studio")
 def media_studio_developer_page():
     _require_website_owner()
@@ -3325,6 +3374,12 @@ def restrict_member_staff_tools():
 
 @app.before_request
 def before_request():
+    if not app.testing and request.endpoint not in ("static", "healthz"):
+        try:
+            import media_studio_maintenance as maintenance
+            maintenance.start_backup()
+        except Exception:
+            app.logger.exception("Media Studio backup check failed")
     if request.endpoint == "healthz":
         return
     if request.path == '/bible-games' or request.path.startswith(('/bible-games/', '/static/heavens_millionaire/', '/static/bible_race/')):

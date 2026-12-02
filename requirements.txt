@@ -3,6 +3,7 @@ gunicorn
 requests
 gspread
 google-auth
+cryptography
 pypdf
 fonttools
 pypdfium2>=5.14,<6

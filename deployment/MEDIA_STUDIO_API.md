@@ -14,14 +14,14 @@ All routes below are JSON POST under /api/v1/media-studio; except activate, requ
 
 On startup call status and reconcile setlists when online. On network/503 failure allow local offline work if previously activated. On 401 mark activation invalid and require reconnect for online operations; offline cached content cannot be remotely revoked while disconnected. Do not treat offline access as proof of current server authorization.
 
-Database files media_studio_accounts.db and media_studio_lyrics.db live under DATA_DIR (existing private persistent volume). Back up SQLite with its backup API, not a live file copy. No Drive writes are enabled. Legacy website password storage remains unchanged and should be migrated separately. Rate limits are 10 attempts per username and 120 per server-observed IP per ten-minute fixed window; configure trusted proxy/network limits for production as appropriate. No public song endpoint or desktop UI in this phase.
+Database files media_studio_accounts.db and media_studio_lyrics.db live under DATA_DIR (existing private persistent volume). Back up SQLite with its backup API, not a live file copy. Optional encrypted Drive backups use a separate owner-executed Apps Script; see MEDIA_STUDIO_MAINTENANCE.md. Legacy website password storage remains unchanged and should be migrated separately. Rate limits are 10 attempts per username and 120 per server-observed IP per ten-minute fixed window; configure trusted proxy/network limits for production as appropriate. No public song endpoint or desktop UI in this phase.
 
 ## Private song submissions
 
 - /lyrics/submit: {request_id:"unique-operation-uuid",song:{title,artist,language,sections:[{id:"V1",type:"verse",label:"Verse 1",lyrics:["one lyric line"]}],arrangement:["V1"]}}. Always queues for private owner review; keep the local song available while pending. Retrying identical request returns same submission ID. Keep request_id stable in offline outbox. Do not retry with changed content under the same ID.
 - /lyrics/submission-status: {submission_id:"..."} returns state, result_song_id and review note for the authenticated submitting account only.
 - Approved and merged records follow the global sharing setting. Ensure permission to distribute and do not automatically remove a local version. Retain local edits until the user explicitly chooses a replacement.
-- Owner dashboard: /ao-tool/media-studio/library/. Drive refresh preserves owner overrides and submission history in SQLite. No changes are written to Drive in this phase. Do not delete the live staging database or copy it while active.
+- Owner dashboard: /ao-tool/media-studio/library/. Drive refresh preserves owner overrides and submission history in SQLite. Drive seed packs are not modified; optional encrypted backup archives are stored separately. Do not delete the live staging database or copy it while active.
 
 ## Master Lyrics synchronization
 
@@ -31,3 +31,8 @@ All songs are shared with authenticated Pastor accounts by default, as directed 
 2. Compare song_id and revision against the local synchronized Master Lyrics records. Fetch only missing or changed records. POST /lyrics/download with {"languages":["Cebuano"],"songs":[{"song_id":"id-from-manifest","revision":"64-character-hash-from-manifest"}]}. Up to 40 entries per request. Returns ok, schema_version, songs [{song_id,revision,song}], where song is the full original schema-v1 song payload. Retain stable IDs, sections, arrangements and metadata.
 3. Stage all downloaded batches, then request the manifest again using the same language selection. If catalog_revision differs, discard/reconcile the staging batch and retry. On 409 refresh manifest and retry; on 401 require reactivation; on 403/503/network failure retain the last completed local snapshot and show status. Commit staged changes in a single local SQLite transaction.
 4. Entries missing from a successfully verified complete manifest are removed from the server-managed catalog for its selected languages only. Preserve local user songs, unsynced submissions, setlists and user edits; flag missing master references and resolve conflicts without silently discarding local material. Unselected languages are outside that manifest. Keep last revision per server-managed song, not a single global timestamp. Local backups and downloads do not go into GitHub.
+
+
+## Software update metadata
+
+POST /updates/latest with {} using the activated device bearer token. Returns {ok:true,release:null} before publishing any installer, or a release object containing version (major.minor.patch), url (official GitHub installer asset), sha256, notes, require_user_confirmation:true, require_signature:true. Compare numeric versions, do not downgrade, do not interrupt a service, and never auto-execute a downloaded installer. Download only after confirmation, verify SHA-256 and Authenticode signature against the trusted publisher configured in the client, then ask the user to close the application and install. If signature or checksum verification fails, discard the installer. Server metadata is not an assertion that an installer has been built or signed.

@@ -303,4 +303,13 @@ def register_media_studio_routes(app, owner):
         body=request.get_json()
         return lyrics_response(lambda sync:sync.download(body.get("languages"),body.get("songs")))
 
+    @api.post("/updates/latest")
+    def latest_update():
+        import media_studio_maintenance as maintenance
+        try:
+            release=maintenance.latest_release()
+        except (OSError,ValueError):
+            return error("Release metadata unavailable.",503)
+        return jsonify(ok=True,release=release)
+
     app.register_blueprint(api)

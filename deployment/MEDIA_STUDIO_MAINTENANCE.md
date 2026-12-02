@@ -1,0 +1,23 @@
+# IOWO Media Studio maintenance
+
+## Local automatic backups
+
+The website checks for a daily backup on normal requests (at most every 30 minutes per process; no network waits in request handling). It starts a background SQLite backup if the latest archive is older than 24 hours. This is opportunistic, not a guaranteed fixed-time timer if the website is idle. The developer dashboard also has Back up now. Keep a separate host-level scheduler if a fixed daily time is needed: invoke the existing virtualenv Python with "media_studio_maintenance.py backup" as the website service user, with the same working directory and DATA_DIR. Do not run as root or change permissions of the live databases. Backups are private, mode 0600, under DATA_DIR/backups/media_studio; at most 30 archives retained. Lyrics, overrides, history, submissions, accounts, devices and setlists are included in consistent per-database SQLite snapshots, not copied WAL files. A device database that has not yet been created is omitted. The two snapshots are individually consistent, not a cross-database atomic transaction. Release metadata is separate. No live restore endpoint exists.
+
+## Enable off-site encrypted Google Drive copies
+
+The current service account is read-only and ordinary My Drive cannot be assumed to allow it to own uploaded files. Do not change its permissions or publish the backup folder. The code supports a separate owner-executed Apps Script, analogous to the existing sermon-notes bridge:
+1. Create a new standalone Apps Script project as the owner of the private Database Backups folder. Paste deployment/media_studio_backup_drive.gs. Run setupMediaStudioBackup, grant Drive authorization, and privately retain its generated token.
+2. Deploy as a web app, execute as Me, access Anyone (the endpoint itself requires the separate secret token and only accepts encrypted backup files). Do not alter other Apps Script projects.
+3. Generate a Fernet key using the server virtualenv: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())". Save a secure independent copy of this key outside the VPS; losing it makes encrypted backups unrecoverable.
+4. Configure MEDIA_STUDIO_BACKUP_URL (the /exec URL), MEDIA_STUDIO_BACKUP_TOKEN (script token), MEDIA_STUDIO_BACKUP_KEY (Fernet key) in the existing private server .env, restart the service using existing deployment procedure, then use Back up now. Verify the maintenance page says uploaded and an encrypted .zip.fernet file is present in the private Drive folder. Do not paste tokens or keys into chat, GitHub or client code. Backups up to 6 MiB compressed can be uploaded by this bridge; larger backups remain local and require an alternative off-site transfer. No automatic deletion of Drive copies is performed; monitor storage. The endpoint can be disabled without losing local backups.
+
+## Recovery (server operator only)
+
+Download a known backup from the owner dashboard or private Drive. If encrypted, use the same private key in the environment and run "python media_studio_maintenance.py decrypt encrypted.zip.fernet recovered.zip". Then "python media_studio_maintenance.py stage-recovery recovered.zip /private/new-recovery-directory". The destination must not exist. This validates file names, sizes, hashes and SQLite schema/integrity before staging; all restored devices are revoked so old tokens cannot be revived. Use the website service account and private paths. No live data is modified by staging.
+
+Before actually replacing databases, stop the website and any other Media Studio writers. Preserve current DBs and their WAL/SHM files together in a separate private directory; do not mix old WAL/SHM files with restored snapshots. Replace only the corresponding Media Studio DBs with staged snapshots, preserve ownership and permissions, then restart and verify owner dashboard song counts, submission history and setlists. Church laptops must reactivate. A snapshot lacking accounts must not be used to overwrite an existing account database. Restoring older data may lose changes after that backup; keep the pre-recovery copy. Do not overwrite app_v2.db or other District 4 databases.
+
+## Software releases
+
+Build, sign and upload the real installer to the IOWO-Media-Studio repository release first. Compute SHA-256 on the exact installer; only then publish metadata through the maintenance dashboard. The metadata endpoint is authenticated, and no update is published by default. Windows client integration must verify trusted publisher and checksum before offering user-confirmed installation. Never update during a live service.

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Media Studio Maintenance{% endblock %}
+{% block content %}
+<section style="max-width:900px;margin:20px auto;padding:15px;line-height:1.55">
+<p><a href="{{ url_for('media_studio_developer_page') }}">Media Studio Developer</a></p>
+<h1>Media Studio maintenance</h1>
+<h2>Database backups</h2>
+<p>{{ backup.message or 'Daily server backups are checked during website use.' }}</p>
+<p>Latest: {{ backup.latest.name or 'None yet' }} · Google Drive: {{ backup.latest.drive or ('Configured' if backup.drive_configured else 'Not configured') }}</p>
+<form method="post" action="{{ url_for('media_studio_backup_now') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button type="submit" {% if backup.running %}disabled{% endif %}>Back up now</button></form>
+<p>Up to 30 private server archives. Each includes consistent SQLite snapshots, hashes and schema validation. Downloads contain private church data; store securely. Recovery requires offline staging and an administrator, not a live restore.</p>
+{% for name in backup.files %}<p><a href="{{ url_for('media_studio_backup_download',name=name) }}">{{ name }}</a></p>{% else %}<p>No backups yet.</p>{% endfor %}
+<h2>Software updates</h2>
+{% if release %}<p>Current release: {{ release.version }} · {{ release.url }}</p>{% else %}<p>No installer published yet.</p>{% endif %}
+<p>Publish only a signed Windows installer from the official IOWO-Media-Studio GitHub release, with its verified SHA-256. Activated devices can check the metadata. Installation must require user confirmation and signature verification.</p>
+<form method="post" action="{{ url_for('media_studio_publish_release') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+<p><label>Version <input required name="version" placeholder="1.0.0" maxlength="25"></label></p>
+<p><label>GitHub installer URL <input type="url" required name="url" maxlength="500" style="width:100%"></label></p>
+<p><label>SHA-256 <input required name="sha256" maxlength="64" style="width:100%"></label></p>
+<p><label>Release notes <textarea name="notes" maxlength="4000" rows="5" style="width:100%"></textarea></label></p>
+<button type="submit">Publish update metadata</button></form>
+</section>
+{% endblock %}
