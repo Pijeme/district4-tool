@@ -343,6 +343,9 @@
       {% if not (request.endpoint or '').startswith('event_') %}
       <li><a href="{{ url_for('ccm_page') }}">{{ icon('users') }}<span>Campus Ministry / CCM</span></a></li>
       {% endif %}
+      {% if website_activity_owner %}
+      <li><a href="{{ url_for('media_studio_developer_page') }}">{{ icon('shield') }}<span>Media Studio (Developer)</span></a></li>
+      {% endif %}
       <li><a href="{{ url_for('developer.developer_page') }}">{{ icon('info') }}<span>About Developer</span></a></li>
       <li><a href="{{ url_for('thanksgiving_pledges') }}">{{ icon('church') }}<span>2027 Thanksgiving Pledges</span></a></li>
       <li class="menu-logout"><a href="{{ url_for('logout') }}">{{ icon('logout') }}<span>Log Out</span></a></li>

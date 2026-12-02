@@ -3038,6 +3038,15 @@ def _website_date_filter():
     return clauses, values
 
 
+@app.get("/ao-tool/media-studio")
+def media_studio_developer_page():
+    _require_website_owner()
+    response = make_response(render_template("media_studio_developer.html"))
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
 @app.get("/ao-tool/activity")
 def website_activity_page():
     _require_website_owner()

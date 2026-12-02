@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Media Studio | Developer{% endblock %}
+{% block content %}
+<style>
+.ms-dev{max-width:1050px;margin:18px auto;padding:16px;color:inherit;line-height:1.55}
+.ms-dev h1{font-size:28px;margin:0 0 4px}.ms-dev h2{font-size:19px;margin:0 0 10px}
+.ms-dev h3{font-size:15px;margin:14px 0 5px}.ms-dev p{margin:6px 0 12px}
+.ms-dev .ms-panel{border:1px solid #81928e66;border-radius:12px;padding:17px;margin:12px 0;background:rgba(127,145,145,.06)}
+.ms-dev .ms-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ms-dev .ms-grid .ms-panel{margin:0}.ms-dev ol,.ms-dev ul{padding-left:22px;margin:7px 0}
+.ms-dev li{margin:4px 0}.ms-dev .ms-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.ms-dev .ms-muted{opacity:.78;font-size:13px}.ms-dev summary{cursor:pointer;font-weight:650}
+@media(max-width:680px){.ms-dev{padding:10px}.ms-dev .ms-grid{grid-template-columns:1fr}}
+</style>
+<section class="ms-dev">
+  <div class="ms-label">Owner only · Development workspace</div>
+  <h1>IOWO Media Studio</h1>
+  <p>Project plan and future Master Lyrics administration. The desktop project remains independent of the District 4 Tool.</p>
+  <div class="ms-panel">
+    <h2>Current phase — Song Mode</h2>
+    <p><strong>Status:</strong> Interface planning. Finish and test this phase before developing Sermon Mode. Existing local camera system is the foundation.</p>
+    <ol>
+      <li>Main interface and global mode navigation.</li><li>Independent and linked LED wall / Facebook outputs.</li><li>Background engine, folders and global scene editor.</li><li>Lyrics presentation, presets and setlists.</li><li>Master Lyrics, church activation and online/offline synchronization.</li><li>End-to-end church service testing.</li>
+    </ol>
+  </div>
+  <div class="ms-grid">
+    <article class="ms-panel"><h2>Song Mode interface</h2><ul>
+      <li>Always-accessible Live, Song and Sermon modes.</li><li>Live (Program) and Next (Preview) with Take Live.</li><li>LED wall / Facebook / Both target selector; independent, synchronized lyrics or identical composition.</li><li>Separate mini live camera previews, up to nine cameras; preserve existing zoom, pan and transitions.</li><li>Searchable Master Lyrics, song editor, setlist and verse/chorus arrangement.</li>
+    </ul></article>
+    <article class="ms-panel"><h2>Lyrics design</h2><ul>
+      <li>Upper one line or two lines.</li><li>Lower one line or two lines.</li><li>Full-screen lyrics.</li><li>Custom position, draggable/resizable text area, font, size, color, alignment, shadow, outline and background opacity.</li><li>Save reusable presets separately for LED and Facebook; clear lyrics without removing background.</li>
+    </ul></article>
+    <article class="ms-panel"><h2>Backgrounds &amp; global scenes</h2><ul>
+      <li>Single cameras, saved scenes, images, looping videos, black, clear and custom color.</li><li>Index user-selected local media folders; thumbnails, favorites and quick transitions.</li><li>Preset multi-source layouts with assignable cameras, images and video loops.</li><li>Drag, resize, crop, layer, hide and lock sources; save scenes and recall them globally.</li><li>Camera / Scene shortcut context: Numpad 1–9 selects camera or saved scene; 0 standby. Keep context visible.</li><li>Keep lyrics independent of scene changes. Reuse the engine in all modes.</li>
+    </ul></article>
+    <article class="ms-panel"><h2>Accounts &amp; synchronization</h2><ul>
+      <li>Reuse District 4 church identities; one-time activation per installation, securely stored revocable device token, no repeated login.</li><li>Website API and server database coordinate updates; Google Drive for backups and shared storage, local SQLite for offline operation.</li><li>Account-specific setlists, optional church sharing, download to another activated laptop.</li><li>Startup synchronization online; retain local changes and allow offline fallback if the service is unavailable.</li><li>Version and conflict tracking; avoid nonessential transfers during a broadcast. Camera media stays local.</li>
+    </ul><p class="ms-muted">Startup message: IOWO Media Studio is synchronizing your song library, setlists and saved changes to keep your data secure and available across your devices.</p></article>
+  </div>
+  <div class="ms-panel">
+    <h2>Master Lyrics — administration</h2>
+    <p class="ms-muted">Planned, not connected to a live lyrics database yet. No review counts or actions are shown until the backend exists.</p>
+    <ul><li>Share authorized songs in a central Master Lyrics library.</li><li>Check titles and normalized lyrics for exact and near duplicates; show existing and submitted versions.</li><li>If the contributor insists, keep their version available locally and queue it for owner review instead of merging it into the master list.</li><li>Future owner review: compare differences, approve a version, reject or merge explicitly.</li></ul>
+  </div>
+  <div class="ms-panel">
+    <h2>Reserved phases — do not implement yet</h2>
+    <details><summary>Sermon Mode</summary><p>Bible search and multiple translations, scripture playlists, PowerPoint import and slide navigation, images and videos, split-screen / picture-in-picture combinations of slides and live video, custom scenes and verse overlays. Revisit PowerPoint animations and embedded-media support.</p></details>
+    <details><summary>Live Mode</summary><p>Instant announcements, scrolling ticker, lower thirds, logo, countdown, announcements, welcome and standby screens. Instant ticker accessible from other modes.</p></details>
+    <details><summary>Preparation, audio and remote operation</summary><p>Saved service schedules and preparation of songs, scriptures, presentations and media. Future audio mixer and IOWO Virtual Microphone. Optional local remote operator controls.</p></details>
+  </div>
+  <p class="ms-muted">Planning reference only. No desktop features, church authentication endpoints or Google Drive integration are enabled by this page.</p>
+</section>
+{% endblock %}

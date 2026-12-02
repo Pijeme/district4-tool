@@ -88,6 +88,23 @@ class ActivityTests(unittest.TestCase):
             self.assertEqual(self.client.post('/ao-tool/activity/clear', headers={'X-CSRF-Token': 'test-csrf'}).status_code, 403)
         self.assertEqual(len(self.rows()), 1)
 
+    def test_media_studio_developer_page_is_owner_only(self):
+        path = '/ao-tool/media-studio'
+        with self.client.session_transaction() as state:
+            state.clear()
+        self.assertEqual(self.client.get(path).status_code, 403)
+        for username, kind in [('other', 'ao'), ('pijeme', 'member')]:
+            self.login(username, kind)
+            self.assertEqual(self.client.get(path).status_code, 403)
+        self.login()
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Master Lyrics', response.data)
+        self.assertIn(b'Media Studio (Developer)', response.data)
+        self.assertIn('no-store', response.headers['Cache-Control'])
+        self.assertIn('noindex', response.headers['X-Robots-Tag'])
+
+
     def test_owner_dashboard_renders_and_mutations_require_csrf(self):
         response = self.client.get('/ao-tool/activity')
         self.assertEqual(response.status_code, 200)
