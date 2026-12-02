@@ -1877,6 +1877,8 @@
     let notesSelectionSettleTimer=null,notesReferencePointerDuration=0,notesReferencePointerStart=0;
     const notesIsIPad=/iPad/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
     const notesNativeTouchSelection=()=>iosViewport&&!notesTyping&&!notesReadMode;
+    // Keep the existing touch workflow on phones, tablets and touch-capable devices.
+    const notesDesktop=!iosViewport&&!window.IOWOAndroid&&!navigator.maxTouchPoints&&!window.matchMedia("(any-pointer: coarse)").matches&&window.matchMedia("(pointer: fine) and (hover: hover)").matches;
     function notesScheduleSelectionTools(){
         clearTimeout(notesSelectionSettleTimer);
         notesSelectionSettleTimer=setTimeout(()=>{if(!notesSelecting)notesShowSelectionTools();},350);
@@ -1953,6 +1955,7 @@
     window.visualViewport?.addEventListener("scroll",notesPositionHandles);
     function notesFormattingKeyboard(active){
         notesFormatting=active;
+        if(notesDesktop){notesEditor.setAttribute("inputmode",notesReadMode?"none":"text");return;}
         const suppress=active||!notesTyping;
         notesEditor.setAttribute("inputmode",suppress?"none":"text");
         if(suppress)notesEditor.setAttribute("virtualkeyboardpolicy","manual");else notesEditor.removeAttribute("virtualkeyboardpolicy");
@@ -1962,8 +1965,8 @@
         const selection=window.getSelection(),current=selection?.rangeCount&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode)?selection.getRangeAt(0).cloneRange():notesRange;
         const wasFocused=document.activeElement===notesEditor,wasTyping=notesTyping;
         const viewport=window.visualViewport;
-        if(typing&&current&&!current.collapsed)current.collapse(false);
-        notesTyping=!!typing&&!notesReadMode;
+        if(!notesDesktop&&typing&&current&&!current.collapsed)current.collapse(false);
+        notesTyping=(notesDesktop||!!typing)&&!notesReadMode;
         if(notesTyping&&!wasTyping){
             notesKeyboardStillClosing();
             notesTypingViewport=notesKeyboardClosing||{width:viewport?.width||innerWidth,height:viewport?.height||innerHeight,scale:viewport?.scale||1};
@@ -1987,7 +1990,7 @@
         notesUpdateModeSwitch();
     }
     function notesUpdateModeSwitch(){
-        const visible=!notesReadMode&&readerTab==="notes"&&!element("NotesPanel").hidden&&!element("NotesWorkspace").hidden;
+        const visible=!notesDesktop&&!notesReadMode&&readerTab==="notes"&&!element("NotesPanel").hidden&&!element("NotesWorkspace").hidden;
         notesModeSwitch.hidden=!visible;
         notesFormatMode.setAttribute("aria-pressed",String(!notesTyping));notesKeyboardMode.setAttribute("aria-pressed",String(notesTyping));
         notesKeyboardMode.disabled=notesReadMode;
@@ -2062,7 +2065,7 @@
     window.visualViewport?.addEventListener("resize",notesPositionModeSwitch);
     window.visualViewport?.addEventListener("scroll",notesPositionModeSwitch);
     function notesParkFormattingFocus(preferred){
-        if(!notesMenuOpen)return;
+        if(!notesMenuOpen||notesDesktop)return;
         notesFormattingKeyboard(true);
         const selection=window.getSelection();
         if(selection?.rangeCount&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode))notesRange=selection.getRangeAt(0).cloneRange();
@@ -2089,7 +2092,7 @@
         notesFormattingKeyboard(false);notesPaintFormattingSelection();
     }
     function notesShowSelectionTools(){
-        if(notesTyping||element("NotesPanel").hidden||element("NotesWorkspace").hidden)return notesCloseMenu();
+        if((notesTyping&&!notesDesktop)||element("NotesPanel").hidden||element("NotesWorkspace").hidden)return notesCloseMenu();
         const selection=window.getSelection();
         if(!selection?.rangeCount||selection.isCollapsed||!selection.toString().trim()||!notesEditor.contains(selection.anchorNode)||!notesEditor.contains(selection.focusNode))return;
         notesRange=selection.getRangeAt(0).cloneRange();notesCloseActions();
@@ -2117,7 +2120,7 @@
     notesTools.addEventListener("click",()=>{
         clearTimeout(notesToolPositionTimer);notesToolPointer=null;requestAnimationFrame(notesPositionTools);
     });
-    notesTools.addEventListener("focusin",()=>{notesFormattingKeyboard(true);notesPaintFormattingSelection();notesEditor.blur();});
+    notesTools.addEventListener("focusin",()=>{if(notesDesktop)return;notesFormattingKeyboard(true);notesPaintFormattingSelection();notesEditor.blur();});
     // Keep the editor's native range and formatting/save functions.
     notesTools.addEventListener("mousedown",event=>{if(event.target.closest("button"))event.preventDefault();});
     notesTools.addEventListener("click",event=>{
@@ -2616,7 +2619,7 @@
         // ranges and Undo history survive entering/leaving focused reading.
         if(read){if(notesEditor.parentElement!==preview)preview.append(notesEditor);}
         else if(notesEditor.parentElement===preview)preview.before(notesEditor);
-        element("NotesModeHelp").textContent=read?"Select words to highlight or format.":"Choose Format to select words, or Keyboard to type.";
+        element("NotesModeHelp").textContent=read?"Select words to highlight or format.":notesDesktop?"Type or paste directly. Select text to show formatting tools.":"Choose Format to select words, or Keyboard to type.";
         if(changed)window.getSelection()?.removeAllRanges();
         notesRenderReferences();
         notesUpdateReadingView();
@@ -2674,13 +2677,103 @@
         const selection=window.getSelection();if(selection?.rangeCount&&notesEditor.contains(selection.anchorNode))notesRange=selection.getRangeAt(0).cloneRange();
         notesRememberUndo();
     });
-    notesEditor.addEventListener("paste",event=>{event.preventDefault();if(!notesTyping)return;notesRememberUndo();document.execCommand("insertText",false,event.clipboardData?.getData("text/plain")||"");notesMarkChanged();});
+    // Paste only the formatting understood by the sermon document model.
+    // Clipboard markup is parsed in an inert template; original elements,
+    // attributes, URLs, event handlers and styles are never inserted.
+    function notesClipboardHTML(html){
+        const template=document.createElement("template");
+        template.innerHTML=html;
+        template.content.querySelectorAll("script,style,head,meta,link,img,iframe,object,embed,svg,math,video,audio,input,button,form,template,noscript").forEach(item=>item.remove());
+        const blocks=[],selector="p,div,h1,h2,h3,h4,h5,h6,li,ul,ol,blockquote,pre,section,article,table,tr,td,th";
+        function emit(items,tag="",marker="",source=null){
+            const runs=notesRuns({childNodes:items}).map(run=>{
+                if(run.font_size!==undefined){if(Number.isFinite(run.font_size))run.font_size=Math.max(6,Math.min(72,run.font_size));else delete run.font_size;}
+                return run;
+            });
+            if(!runs.some(run=>run.text.trim()))return;
+            if(marker)runs.unshift({text:marker});
+            const text=runs.map(run=>run.text).join(""),heading=/^H[1-6]$/.test(tag);
+            let type=notesDetectType(text);
+            if(heading){
+                if(type==="paragraph")type="heading";
+                const size=Number(tag.slice(1))===1?20:Number(tag.slice(1))===2?16:14;
+                runs.forEach(run=>{if(run.bold===undefined)run.bold=true;if(!run.font_size)run.font_size=size;});
+            }
+            if(tag==="BLOCKQUOTE"&&type==="paragraph")type="scripture";
+            const block={type,runs};
+            if(source&&["left","right","center","justify"].includes(source.style.textAlign))block.align=source.style.textAlign;
+            blocks.push(block);
+        }
+        function collect(parent,marker=""){
+            let pending=[];
+            function flush(){
+                if(pending.length){const count=blocks.length;emit(pending,"",marker);if(blocks.length>count)marker="";pending=[];}
+            }
+            for(const child of parent.childNodes){
+                if(child.nodeType===Node.TEXT_NODE){pending.push(child);continue;}
+                if(child.nodeType!==Node.ELEMENT_NODE)continue;
+                if(!child.matches(selector)&&!child.querySelector(selector)){pending.push(child);continue;}
+                flush();
+                if(["UL","OL"].includes(child.tagName)){
+                    let number=Number(child.getAttribute("start")||1)||1;
+                    for(const li of child.children)if(li.tagName==="LI")collect(li,child.tagName==="OL"?(number++)+". ":"• ");
+                }else if(child.querySelector(selector)){
+                    const count=blocks.length;collect(child,marker);if(blocks.length>count)marker="";
+                }else{
+                    const count=blocks.length;emit([child],child.tagName,marker,child);if(blocks.length>count)marker="";
+                }
+            }
+            flush();
+        }
+        collect(template.content);return blocks;
+    }
+    function notesClipboardMarkdown(text){
+        // Support the Markdown commonly copied from ChatGPT: headings,
+        // bold, italic, bold-italic, bullets, and numbered paragraphs.
+        const pattern=/\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|_([^_\n]+)_/g;
+        const blocks=[];
+        for(const line of text.replace(/\r\n?/g,"\n").split("\n")){
+            if(!line.trim())continue;
+            const heading=line.match(/^\s*(#{1,6})\s+(.*)$/);
+            const body=(heading?heading[2]:line).replace(/^\s*[-*+]\s+/,"• ");
+            const runs=[];let offset=0;
+            for(const match of body.matchAll(pattern)){
+                if(match.index>offset)runs.push({text:body.slice(offset,match.index)});
+                runs.push({text:match[1]||match[2]||match[3]||match[4]||match[5],...(match[1]||match[2]||match[3]?{bold:true}:{}),...(match[1]||match[4]||match[5]?{italic:true}:{})});
+                offset=match.index+match[0].length;
+            }
+            if(offset<body.length)runs.push({text:body.slice(offset)});
+            let type=notesDetectType(runs.map(run=>run.text).join(""));
+            if(heading){if(type==="paragraph")type="heading";runs.forEach(run=>{run.bold=true;run.font_size=heading[1].length===1?20:heading[1].length===2?16:14;});}
+            blocks.push({type,runs});
+        }
+        return blocks;
+    }
+    notesEditor.addEventListener("paste",event=>{
+        event.preventDefault();if(!notesTyping)return;
+        const text=event.clipboardData?.getData("text/plain")||"";
+        notesRememberUndo();
+        // Mobile and tablet retain their existing paste and editing behavior.
+        if(!notesDesktop){document.execCommand("insertText",false,text);notesMarkChanged();return;}
+        const html=event.clipboardData?.getData("text/html")||"";
+        const hasMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(text);
+        let blocks=html?notesClipboardHTML(html):[];
+        const rich=blocks.some(block=>block.type==="heading"||block.runs.some(run=>run.bold||run.italic||run.underline||run.color||run.highlight||run.font_size));
+        if(hasMarkdown&&!rich)blocks=notesClipboardMarkdown(text);
+        if(blocks.length){
+            const safe=document.createElement("div");
+            safe.append(...blocks.map(notesBlockDOM));
+            if(!document.execCommand("insertHTML",false,safe.innerHTML))document.execCommand("insertText",false,blocks.map(block=>block.runs.map(run=>run.text).join("")).join("\n"));
+        }else document.execCommand("insertText",false,text);
+        notesUpdateHeader(notesDocument());notesMarkChanged();
+    });
     element("NotesFormat").addEventListener("mousedown",event=>{if(event.target.closest("button"))event.preventDefault();});
     function notesFormat(command,value){
-        if(!notesActive||notesTyping||(notesReadMode&&["delete","case"].includes(command)))return;
-        const focus=document.activeElement;notesSetTyping(false,{close:false});
+        if(!notesActive||(notesTyping&&!notesDesktop)||(notesReadMode&&["delete","case"].includes(command)))return;
+        const focus=document.activeElement;if(!notesDesktop)notesSetTyping(false,{close:false});
         if(command==="undo")notesUndo();else notesTransformSelection(command,value);
-        notesParkFormattingFocus(focus);
+        if(notesDesktop){if(!notesReadMode)notesEditor.focus({preventScroll:true});notesRestoreNativeSelection();notesPaintFormattingSelection();}
+        else notesParkFormattingFocus(focus);
     }
     element("NotesFormat").addEventListener("click",event=>{
         const command=event.target.closest("[data-notes-command]")?.dataset.notesCommand;if(!command)return;
