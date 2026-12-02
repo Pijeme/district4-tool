@@ -41,7 +41,7 @@
     <h2>Master Lyrics — administration</h2>
     <p><a href="{{ url_for('media_studio_admin.index') }}">Open Master Lyrics Manager — search, add, edit and review submissions</a></p>
     <p><strong>Account API:</strong> Pastor account activation, device list and revocation, private versioned setlists. Desktop integration and live activation testing are still required.</p>
-    <p class="ms-muted">Private staging only. Distribution is disabled until rights and church authentication are configured.</p>
+    <p class="ms-muted">Authenticated church downloads and incremental synchronization are available. Manage the global sharing switch in Master Lyrics Manager; ensure distribution rights.</p>
     <p><strong>{{ lyrics_status.total }} songs</strong> · {{ lyrics_status.artists }} artist labels</p>
     <ul>{% for language, count in lyrics_status.languages.items() %}<li>{{ language }}: {{ count }}</li>{% endfor %}</ul>
     <p>Release: {{ lyrics_status.release or 'Not imported' }} · Last successful import: {{ lyrics_status.imported_at or 'Never' }}</p>
@@ -52,7 +52,7 @@
       <button type="submit" {% if lyrics_job.state == 'running' %}disabled{% endif %}>Import / refresh from private Google Drive</button>
     </form>
     {% if lyrics_job.state == 'running' %}<p>Import running. Refresh this page to check progress.</p>{% endif %}
-    <p class="ms-muted">The import validates SHA-256, schema, language counts, stable song IDs and arrangement references before refreshing the staging snapshot in one transaction; owner edits and reviews are retained. No public lyrics endpoint exists.</p>
+    <p class="ms-muted">The import validates SHA-256, schema, language counts, stable song IDs and arrangement references before refreshing the staging snapshot in one transaction; owner edits and reviews are retained. Lyrics download endpoints require an activated church device.</p>
     <h3>Duplicate candidate check</h3>
     <form method="post" action="{{ url_for('media_studio_duplicates') }}">
       <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
@@ -72,6 +72,6 @@
     <details><summary>Live Mode</summary><p>Instant announcements, scrolling ticker, lower thirds, logo, countdown, announcements, welcome and standby screens. Instant ticker accessible from other modes.</p></details>
     <details><summary>Preparation, audio and remote operation</summary><p>Saved service schedules and preparation of songs, scriptures, presentations and media. Future audio mixer and IOWO Virtual Microphone. Optional local remote operator controls.</p></details>
   </div>
-  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Church device activation and versioned setlist endpoints are implemented; owner song editing and submission review are implemented; desktop integration and authorized lyrics downloads remain future phases.</p>
+  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Church device activation and versioned setlist endpoints are implemented; owner song editing and submission review are implemented; authenticated lyrics synchronization is implemented; desktop integration and verification remain future phases.</p>
 </section>
 {% endblock %}

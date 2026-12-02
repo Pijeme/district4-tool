@@ -19,6 +19,13 @@ class MediaStudioApiTests(unittest.TestCase):
             ("first","password","First","Pastor","01","1"),
             ("second","password","Second","Pastor","02","1"),
             ("member","password","Member","Member","03","1")])
+        from test_media_studio_lyrics import fixture
+        import media_studio_lyrics
+        self.lyrics_path=str(Path(self.tmp.name)/"lyrics.db")
+        media_studio_lyrics.install_import(*fixture(),self.lyrics_path)
+        p=patch.object(media_studio_lyrics,"database_path",return_value=self.lyrics_path)
+        p.start()
+        self.addCleanup(p.stop)
         self.app = Flask(__name__)
         self.app.config.update(TESTING=True, SECRET_KEY="test-secret",
                                MEDIA_STUDIO_AUTH_DATABASE=str(Path(self.tmp.name)/"accounts.db"))
@@ -50,7 +57,7 @@ class MediaStudioApiTests(unittest.TestCase):
         self.assertEqual(self.post("/devices", token=other["token"]).status_code,200)
         self.post("/deactivate", {"device_id":second["device_id"]}, first["token"])
         self.assertEqual(self.post("/devices", token=second["token"]).status_code,401)
-        self.assertEqual(self.post("/lyrics/download", token=first["token"]).status_code,403)
+        self.assertEqual(self.post("/lyrics/download", token=first["token"]).status_code,400)
         self.db.execute("UPDATE sheet_accounts_cache SET password='changed' WHERE username='first'")
         self.assertEqual(self.post("/devices", token=first["token"]).status_code,401)
 
@@ -68,3 +75,34 @@ class MediaStudioApiTests(unittest.TestCase):
         self.assertEqual(self.post("/setlists/save", stale, second).status_code,409)
         deleted = self.post("/setlists/save", {"id":"test","base_version":1,"mutation_id":"m3","deleted":True},second)
         self.assertTrue(deleted.get_json()["setlist"]["deleted"])
+
+
+    def test_lyrics_sync_auth_language_revision_and_pause(self):
+        import media_studio_admin as admin
+        import media_studio_sync as sync
+        self.assertEqual(self.post("/lyrics/manifest").status_code,401)
+        token=self.activate()["token"]
+        manifest=self.post("/lyrics/manifest",{"languages":["English"]},token).get_json()
+        self.assertEqual(manifest["counts"],{"English":1})
+        self.assertEqual(len(manifest["songs"]),1)
+        ref=manifest["songs"][0]
+        body={"languages":["English"],"songs":[ref]}
+        result=self.post("/lyrics/download",body,token)
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.get_json()["songs"][0]["song"]["songId"],"stable-id")
+        self.assertEqual(self.post("/lyrics/manifest",{"languages":["Cebuano"]},token).get_json()["songs"],[])
+        self.assertEqual(self.post("/lyrics/download",{"languages":["Cebuano"],"songs":[ref]},token).status_code,409)
+        with admin.connect(self.lyrics_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            old=admin.get(db,"stable-id")
+            value=dict(old,title="Updated",sections=[{"id":"V1","type":"verse","label":"Verse 1","lyrics":["Test"]}])
+            admin.save(db,value,"stable-id",admin.revision(old))
+        self.assertEqual(self.post("/lyrics/download",body,token).status_code,409)
+        latest=self.post("/lyrics/manifest",{"languages":["English"]},token).get_json()
+        self.assertNotEqual(latest["catalog_revision"],manifest["catalog_revision"])
+        with admin.connect(self.lyrics_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            sync.set_sharing(db,False)
+        self.assertEqual(self.post("/lyrics/manifest",token=token).status_code,403)
+        self.assertEqual(self.post("/lyrics/download",body,token).status_code,403)
+        self.assertFalse(self.post("/status",token=token).get_json()["library"]["distribution_enabled"])

@@ -171,11 +171,13 @@ def register_media_studio_routes(app, owner):
     @api.post("/status")
     def status():
         import media_studio_lyrics
+        import media_studio_sync
         library = media_studio_lyrics.database_status()
+        sharing = media_studio_sync.status()
         return jsonify(ok=True, profile=profile_public(g.studio_profile),
                        device_id=g.studio_device["device_id"],
                        library={"release": library["release"], "languages": list(LANGUAGES),
-                                "distribution_enabled": False})
+                                **sharing})
 
     @api.post("/devices")
     def devices():
@@ -278,10 +280,27 @@ def register_media_studio_routes(app, owner):
             return error(str(exc),503)
         return jsonify(ok=True,submission=result) if result else error("Submission not found.",404)
 
+    def lyrics_response(operation):
+        import media_studio_sync as sync
+        try:
+            return jsonify(ok=True,**operation(sync))
+        except sync.SharingDisabled as exc:
+            return error(str(exc),403)
+        except sync.CatalogChanged as exc:
+            return error(str(exc),409)
+        except (sync.CatalogUnavailable,sqlite3.Error):
+            return error("Master Lyrics temporarily unavailable.",503)
+        except ValueError as exc:
+            return error(str(exc),400)
+
+    @api.post("/lyrics/manifest")
+    def lyrics_manifest():
+        body=request.get_json()
+        return lyrics_response(lambda sync:sync.manifest(body.get("languages")))
+
     @api.post("/lyrics/download")
     def download():
-        # Do not expose staged copyrighted lyrics until the owner has an
-        # explicit per-song distribution authorization workflow.
-        return error("Master Lyrics distribution is not enabled.", 403)
+        body=request.get_json()
+        return lyrics_response(lambda sync:sync.download(body.get("languages"),body.get("songs")))
 
     app.register_blueprint(api)

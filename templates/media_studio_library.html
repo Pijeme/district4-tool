@@ -7,9 +7,12 @@
 <section class="ml">
 <p><a href="{{ url_for('media_studio_developer_page') }}">Media Studio Developer</a> · <a href="{{ url_for('media_studio_admin.index') }}">Master Lyrics</a></p>
 <h1>Master Lyrics Manager</h1>
-<p>Private staging library. Church distribution is disabled. Edits remain saved in SQLite across Drive refreshes.</p>
+<p>Master Lyrics library for activated churches. Edits remain saved in SQLite across Drive refreshes.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if view == 'index' %}
+{% if sharing is defined %}
+<div class="ml-panel"><h2>Church sharing: {{ 'Enabled' if sharing else 'Paused' }}</h2><p>All Master Lyrics songs are available to activated church accounts when enabled. Google Drive stays private. Ensure you have the necessary rights to distribute the lyrics. Pausing stops new downloads but cannot remotely remove existing offline copies.</p><form method="post" action="{{ url_for('media_studio_admin.sharing') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button name="enabled" value="{{ '0' if sharing else '1' }}">{{ 'Pause sharing' if sharing else 'Enable sharing' }}</button></form></div>
+{% endif %}
 <div class="ml-panel">
 <h2>Pending submissions ({{ pending_count }})</h2>
 {% for row in queue %}<p><a href="{{ url_for('media_studio_admin.review_page',sid=row.id) }}">{{ row.title }}</a> — {{ row.username }} · {{ row.created }}</p>{% else %}<p>No pending submissions.</p>{% endfor %}
@@ -60,7 +63,7 @@
 <button name="decision" value="approve">Approve as separate song</button>
 {% if existing %}<button name="decision" value="replace" onclick="return confirm('Replace selected existing song content, keeping its ID?')">Merge by using submitted version</button>{% endif %}
 <button name="decision" value="reject">Reject</button>
-</form><p>Approval adds a private staging record, not distribution permission. A merge keeps the existing ID and stores the previous version in history.</p>
+</form><p>Approval adds the song to Master Lyrics and follows the global church sharing setting. Verify the rights before approval. A merge keeps the existing ID and stores the previous version in history.</p>
 {% endif %}</div>
 {% endif %}
 </section>

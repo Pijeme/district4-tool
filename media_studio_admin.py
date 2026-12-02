@@ -236,9 +236,26 @@ def register_admin(app,guard,session):
                 pending=db.execute("SELECT id,username,created,payload FROM media_submissions WHERE state='pending' ORDER BY created LIMIT 100").fetchall()
                 queue=[dict(id=r["id"],username=r["username"],created=r["created"],title=json.loads(r["payload"])["title"]) for r in pending]
                 count=db.execute("SELECT count(*) FROM media_submissions WHERE state='pending'").fetchone()[0]
-            return render(view="index",songs=songs,artists=artists,queue=queue,pending_count=count,q=q,language=lang,artist=artist,total=total,page=page)
+                from media_studio_sync import sharing_enabled
+                sharing=sharing_enabled(db)
+            return render(view="index",songs=songs,artists=artists,queue=queue,pending_count=count,sharing=sharing,q=q,language=lang,artist=artist,total=total,page=page)
         except ValueError as e:
             return render(view="index",error=str(e),songs=[],artists=[],queue=[],pending_count=0,q=q,language=lang,artist=artist,total=0,page=1)
+
+    @bp.post("/sharing")
+    def sharing():
+        from media_studio_sync import set_sharing
+        value=request.form.get("enabled")
+        if value not in ("0","1"):
+            abort(400)
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                set_sharing(db,value=="1")
+            flash("Master Lyrics sharing enabled." if value=="1" else "Master Lyrics sharing paused.","success")
+        except ValueError as exc:
+            flash(str(exc),"error")
+        return redirect(url_for("media_studio_admin.index"))
 
     @bp.get("/song")
     def editor():
@@ -287,7 +304,7 @@ def register_admin(app,guard,session):
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 review(db,sid,decision,request.form.get("target",""),request.form.get("revision",""),request.form.get("note",""))
-            flash("Submission reviewed. Distribution remains disabled.","success")
+            flash("Submission reviewed. Approved songs follow the global sharing setting.","success")
             return redirect(url_for("media_studio_admin.index"))
         except ValueError as e:
             flash(str(e),"error")
