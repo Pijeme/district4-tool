@@ -2759,7 +2759,9 @@
         const hasMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(text);
         let blocks=html?notesClipboardHTML(html):[];
         const rich=blocks.some(block=>block.type==="heading"||block.runs.some(run=>run.bold||run.italic||run.underline||run.color||run.highlight||run.font_size));
-        if(hasMarkdown&&!rich)blocks=notesClipboardMarkdown(text);
+        const visibleHTML=blocks.map(block=>block.runs.map(run=>run.text).join("")).join("\n");
+        const literalMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(visibleHTML);
+        if(hasMarkdown&&(!rich||literalMarkdown))blocks=notesClipboardMarkdown(text);
         if(blocks.length){
             const safe=document.createElement("div");
             safe.append(...blocks.map(notesBlockDOM));
