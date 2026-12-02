@@ -3041,7 +3041,38 @@ def _website_date_filter():
 @app.get("/ao-tool/media-studio")
 def media_studio_developer_page():
     _require_website_owner()
-    response = make_response(render_template("media_studio_developer.html"))
+    import media_studio_lyrics as lyrics
+    if not session.get("website_activity_csrf"):
+        session["website_activity_csrf"] = secrets.token_urlsafe(32)
+    response = make_response(render_template("media_studio_developer.html",
+        lyrics_status=lyrics.database_status(), lyrics_job=lyrics.job_status(),
+        lyrics_csrf=session["website_activity_csrf"]))
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+@app.post("/ao-tool/media-studio/import")
+def media_studio_import():
+    _require_website_owner(write=True)
+    import media_studio_lyrics as lyrics
+    lyrics.start_import()
+    return redirect(url_for("media_studio_developer_page"))
+
+
+@app.post("/ao-tool/media-studio/duplicates")
+def media_studio_duplicates():
+    _require_website_owner(write=True)
+    import media_studio_lyrics as lyrics
+    title = request.form.get("title", "").strip()
+    text = request.form.get("lyrics", "").strip()
+    language = request.form.get("language", "")
+    if len(title) > 300 or len(text) > 20000 or (language and language not in lyrics.LANGUAGES):
+        abort(400)
+    response = make_response(render_template("media_studio_developer.html",
+        lyrics_status=lyrics.database_status(), lyrics_job=lyrics.job_status(),
+        lyrics_csrf=session["website_activity_csrf"], duplicate_results=lyrics.find_duplicates(title, text, language),
+        duplicate_title=title, duplicate_lyrics=text, duplicate_language=language))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response

@@ -103,6 +103,13 @@ class ActivityTests(unittest.TestCase):
         self.assertIn(b'Media Studio (Developer)', response.data)
         self.assertIn('no-store', response.headers['Cache-Control'])
         self.assertIn('noindex', response.headers['X-Robots-Tag'])
+        self.assertEqual(self.client.post(path + '/import').status_code, 400)
+        self.assertEqual(self.client.post(path + '/duplicates').status_code, 400)
+        with patch('media_studio_lyrics.start_import', return_value=True) as start:
+            self.assertEqual(self.client.post(path + '/import', data={'csrf_token': 'test-csrf'}).status_code, 302)
+            start.assert_called_once()
+        self.login('other')
+        self.assertEqual(self.client.post(path + '/import', data={'csrf_token': 'test-csrf'}).status_code, 403)
 
 
     def test_owner_dashboard_renders_and_mutations_require_csrf(self):

@@ -15,12 +15,12 @@
 <section class="ms-dev">
   <div class="ms-label">Owner only · Development workspace</div>
   <h1>IOWO Media Studio</h1>
-  <p>Project plan and future Master Lyrics administration. The desktop project remains independent of the District 4 Tool.</p>
+  <p>Project plan and private Master Lyrics staging administration. The desktop project remains independent of the District 4 Tool.</p>
   <div class="ms-panel">
     <h2>Current phase — Song Mode</h2>
-    <p><strong>Status:</strong> Interface planning. Finish and test this phase before developing Sermon Mode. Existing local camera system is the foundation.</p>
+    <p><strong>Status:</strong> Backend staging and interface planning. Finish and test this phase before developing Sermon Mode. Existing local camera system is the foundation.</p>
     <ol>
-      <li>Main interface and global mode navigation.</li><li>Independent and linked LED wall / Facebook outputs.</li><li>Background engine, folders and global scene editor.</li><li>Lyrics presentation, presets and setlists.</li><li>Master Lyrics, church activation and online/offline synchronization.</li><li>End-to-end church service testing.</li>
+      <li>Main interface and global mode navigation.</li><li>Independent and linked LED wall / Facebook outputs.</li><li>Background engine, folders and global scene editor.</li><li>Lyrics presentation, presets and setlists.</li><li>Master Lyrics, church activation and online/offline synchronization.</li><li>Presentation Only mode, Windows 10 compatibility target and categorized performance settings.</li><li>Three optional local browser remotes: Presentation, Facebook and LED wall; camera preview battery/charging/connection indicators where supported.</li><li>End-to-end church service testing.</li>
     </ol>
   </div>
   <div class="ms-grid">
@@ -39,7 +39,29 @@
   </div>
   <div class="ms-panel">
     <h2>Master Lyrics — administration</h2>
-    <p class="ms-muted">Planned, not connected to a live lyrics database yet. No review counts or actions are shown until the backend exists.</p>
+    <p class="ms-muted">Private staging only. Distribution is disabled until rights and church authentication are configured.</p>
+    <p><strong>{{ lyrics_status.total }} songs</strong> · {{ lyrics_status.artists }} artist labels</p>
+    <ul>{% for language, count in lyrics_status.languages.items() %}<li>{{ language }}: {{ count }}</li>{% endfor %}</ul>
+    <p>Release: {{ lyrics_status.release or 'Not imported' }} · Last successful import: {{ lyrics_status.imported_at or 'Never' }}</p>
+    {% if lyrics_status.error %}<p role="alert">{{ lyrics_status.error }}</p>{% endif %}
+    {% if lyrics_job.message %}<p role="status">{{ lyrics_job.message }}</p>{% endif %}
+    <form method="post" action="{{ url_for('media_studio_import') }}">
+      <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
+      <button type="submit" {% if lyrics_job.state == 'running' %}disabled{% endif %}>Import / refresh from private Google Drive</button>
+    </form>
+    {% if lyrics_job.state == 'running' %}<p>Import running. Refresh this page to check progress.</p>{% endif %}
+    <p class="ms-muted">The import validates SHA-256, schema, language counts, stable song IDs and arrangement references before replacing the staging snapshot in one transaction. No public lyrics endpoint exists.</p>
+    <h3>Duplicate candidate check</h3>
+    <form method="post" action="{{ url_for('media_studio_duplicates') }}">
+      <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
+      <p><label>Song title <input name="title" maxlength="300" value="{{ duplicate_title|default('') }}"></label></p>
+      <p><label>Language <select name="language"><option value="">All</option>{% for lang in lyrics_status.languages %}<option {% if duplicate_language|default('') == lang %}selected{% endif %}>{{ lang }}</option>{% endfor %}</select></label></p>
+      <p><label>Lyrics (optional)<br><textarea name="lyrics" rows="5" maxlength="20000" style="width:100%;box-sizing:border-box">{{ duplicate_lyrics|default('') }}</textarea></label></p>
+      <button type="submit">Check duplicate candidates</button>
+    </form>
+    {% if duplicate_results is defined %}
+      {% if duplicate_results %}<ul>{% for song in duplicate_results %}<li>{{ song.title }} — {{ song.artist }} ({{ song.language }}) · Title {{ song.title_score }}% / Lyrics {{ song.lyric_score }}%</li>{% endfor %}</ul>{% else %}<p>No candidates found. This is not proof of uniqueness.</p>{% endif %}
+    {% endif %}
     <ul><li>Share authorized songs in a central Master Lyrics library.</li><li>Check titles and normalized lyrics for exact and near duplicates; show existing and submitted versions.</li><li>If the contributor insists, keep their version available locally and queue it for owner review instead of merging it into the master list.</li><li>Future owner review: compare differences, approve a version, reject or merge explicitly.</li></ul>
   </div>
   <div class="ms-panel">
@@ -48,6 +70,6 @@
     <details><summary>Live Mode</summary><p>Instant announcements, scrolling ticker, lower thirds, logo, countdown, announcements, welcome and standby screens. Instant ticker accessible from other modes.</p></details>
     <details><summary>Preparation, audio and remote operation</summary><p>Saved service schedules and preparation of songs, scriptures, presentations and media. Future audio mixer and IOWO Virtual Microphone. Optional local remote operator controls.</p></details>
   </div>
-  <p class="ms-muted">Planning reference only. No desktop features, church authentication endpoints or Google Drive integration are enabled by this page.</p>
+  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Desktop features, church authentication, edits, review approval and downloads remain future phases.</p>
 </section>
 {% endblock %}
