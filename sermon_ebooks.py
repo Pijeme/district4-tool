@@ -2408,7 +2408,7 @@ def current_sermon_user_key():
             or ""
         ).strip().lower()
         role = str(
-            session.get("role")
+            (session.get("special_reader_role") if session.get("special_account") else session.get("role"))
             or "member"
         ).strip().lower()
 
