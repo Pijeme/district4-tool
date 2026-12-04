@@ -1019,6 +1019,19 @@ class BibleStudyBrowserTests(unittest.TestCase):
             check(ordered.start===3&&ordered.type==='I'&&ordered.children.length===2&&ordered.lastElementChild.value===7,'Original list numbering or item continuation lost');
             check(ordered.firstElementChild.textContent.includes('Continuation of the third point.'),'List item continuation moved outside its item');
             check(content.scrollWidth<=content.clientWidth+1,'Mobile outline overflows its panel');
+            // Native Ctrl+C supplies real styled HTML and a plain-text fallback.
+            const copyRange=document.createRange();copyRange.selectNodeContents(content);
+            getSelection().removeAllRanges();getSelection().addRange(copyRange);
+            const transfer=new DataTransfer(),copyEvent=new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:transfer});
+            content.dispatchEvent(copyEvent);
+            check(copyEvent.defaultPrevented,'Sermon outline did not handle native Copy');
+            const exported=new DOMParser().parseFromString(transfer.getData('text/html'),'text/html');
+            check(exported.querySelector('h5').style.fontWeight==='700','Word HTML lost the heading weight');
+            check(exported.querySelector('em')?.textContent==='1. An italic subpoint.','Word HTML lost italic emphasis');
+            check(parseFloat(exported.querySelector('em').parentElement.parentElement.style.paddingLeft)>0,'Word HTML lost subpoint indentation');
+            check(exported.querySelector('ul ul li')?.textContent==='A nested supporting bullet.','Word HTML flattened nested lists');
+            check(exported.querySelector('ol').type==='I'&&exported.querySelector('ol').start===3&&exported.querySelector('ol').lastElementChild.value===7,'Word HTML lost the Roman numbering');
+            check(!exported.querySelector('button')&&transfer.getData('text/plain').includes('A SOURCE HEADING'),'Copy lost plain text or included website controls');
             const source=document.querySelector('#bsSermonContent [data-study-source]');check(source,'Original sermon has no selectable source anchor');
             const range=document.createRange();range.selectNodeContents(source);getSelection().removeAllRanges();getSelection().addRange(range);document.dispatchEvent(new Event('selectionchange'));await wait();
             check(!document.getElementById('bsSelectionToolbar').hidden,'Sermon text selection has no actions');
