@@ -503,6 +503,7 @@
                 if(spans.length){
                     const first=boundStudyAnchors.get(parent(range.startContainer).closest("[data-study-source]"));
                     pendingSelection={ranges:spans,reference:first.label+" · "+first.title,study:true};
+                    pendingSelection.sermonCopy=sermonCopyPayload(range,selected.toString(),pendingSelection.reference);
                     element("SelectionReference").textContent=pendingSelection.reference;placeSelectionToolbar();element("SelectionToolbar").hidden=false;
                     suppressWordClickUntil=performance.now()+650;swipe=null;return;
                 }
@@ -529,6 +530,98 @@
     document.addEventListener("selectionchange", () => { clearTimeout(selectionTimer); selectionTimer = setTimeout(captureSelection, 100); });
     element("SelectionToolbar").addEventListener("pointerdown", () => { selectionInteractionUntil = performance.now() + 800; });
     element("DismissSelection").addEventListener("click", () => { window.getSelection()?.removeAllRanges(); clearSelectionActions(); });
+    // Word needs real HTML with inline styles, not the website's CSS classes.
+    // Keep this export strictly inside the opened Sermon Outlines reader.
+    function sermonCopyPayload(range, plainText, reference="") {
+        const reader=element("SermonReader");
+        if(!range||range.collapsed||reader.hidden||!reader.contains(range.startContainer)||!reader.contains(range.endContainer))return null;
+        const sections=[element("SermonTitle"),element("SermonMetadata"),element("SermonContent")];
+        const output=document.createElement("div");
+        const allowed=new Set(["P","DIV","SPAN","H1","H2","H3","H4","H5","H6","STRONG","B","EM","I","U","MARK","SUP","SUB","UL","OL","LI","TABLE","TBODY","THEAD","TR","TD","TH","BR","BLOCKQUOTE","A"]);
+        const styles=["font-family","font-size","font-weight","font-style","font-variant","text-decoration-line","text-align","line-height","white-space","vertical-align","margin-top","margin-bottom","margin-left","padding-left","text-indent","list-style-type","background-color"];
+        function selectedCopy(source){
+            if(!range.intersectsNode(source))return null;
+            if(source.nodeType===Node.TEXT_NODE){
+                const start=source===range.startContainer?range.startOffset:0,end=source===range.endContainer?range.endOffset:source.length;
+                return end>start?document.createTextNode(source.data.slice(start,end)):null;
+            }
+            if(source.nodeType!==Node.ELEMENT_NODE||source.hidden)return null;
+            const referenceButton=source.matches("button.bs-scripture-ref,button.bs-chain-ref,button.bs-greek-ref,button.bs-dictionary-ref");
+            if(!referenceButton&&!allowed.has(source.tagName))return null;
+            const copy=document.createElement(referenceButton||source.tagName==="A"?"span":source.tagName.toLowerCase());
+            const css=getComputedStyle(source);
+            for(const name of styles){
+                const value=css.getPropertyValue(name);
+                if(value)copy.style.setProperty(name,value);
+            }
+            // Do not export the dark-mode foreground or the website's button chrome.
+            if(referenceButton){copy.style.color="#17518a";copy.style.textDecoration="underline";}
+            else if(source.closest("mark")||source.matches(".bs-commentary-marker"))copy.style.color="#222222";
+            else if(source.style.color)copy.style.color=css.color;
+            if(css.textDecorationLine&&css.textDecorationLine!=="none")copy.style.textDecoration=css.textDecorationLine;
+            for(const name of ["start","type","value","colspan","rowspan"]){
+                if(source.hasAttribute(name))copy.setAttribute(name,source.getAttribute(name));
+            }
+            if(source.tagName==="LI"&&source.parentElement?.tagName==="OL"){
+                // Retain the original number even when copying only a later item.
+                const list=source.parentElement;
+                let number=list.start;
+                for(const item of list.children){
+                    if(item.tagName!=="LI")continue;
+                    if(item.hasAttribute("value"))number=item.value;
+                    if(item===source){copy.value=number;break;}
+                    number+=list.reversed?-1:1;
+                }
+            }
+            for(const child of source.childNodes){const part=selectedCopy(child);if(part)copy.append(part);}
+            return copy.hasChildNodes()||source.tagName==="BR"?copy:null;
+        }
+        for(const section of sections){const part=selectedCopy(section);if(part)output.append(part);}
+        if(!output.textContent.trim())return null;
+        if(reference){
+            const credit=document.createElement("p");credit.textContent=reference;credit.style.fontWeight="bold";output.prepend(credit);
+        }
+        const plain=plainText||range.toString();
+        return {text:reference?reference+"\n"+plain:plain,html:'<html><body><!--StartFragment-->'+output.innerHTML+'<!--EndFragment--></body></html>'};
+    }
+    function putSermonClipboard(event,payload){
+        if(!event.clipboardData)return false;
+        try{
+            event.clipboardData.setData("text/plain",payload.text);
+            event.clipboardData.setData("text/html",payload.html);
+            event.preventDefault();return true;
+        }catch(_error){return false;}
+    }
+    document.addEventListener("copy",event=>{
+        if(event.defaultPrevented)return;
+        const selection=window.getSelection();
+        if(!selection?.rangeCount||selection.isCollapsed)return;
+        const payload=sermonCopyPayload(selection.getRangeAt(0),selection.toString());
+        if(payload)putSermonClipboard(event,payload);
+    });
+    async function copySermonOutline(payload){
+        if(window.isSecureContext&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
+            try{
+                await navigator.clipboard.write([new ClipboardItem({"text/plain":new Blob([payload.text],{type:"text/plain"}),"text/html":new Blob([payload.html],{type:"text/html"})})]);
+                toast("Sermon outline copied with formatting.");return;
+            }catch(_error){}
+        }
+        // Older browsers and local HTTP can still supply HTML via a copy event.
+        const fallback=document.createElement("textarea");
+        fallback.value=payload.text;fallback.readOnly=true;fallback.style.cssText="position:fixed;left:0;top:0;opacity:0;font-size:16px";
+        root.append(fallback);
+        const selection=window.getSelection(),previous=selection?.rangeCount?selection.getRangeAt(0).cloneRange():null;
+        let copied=false;
+        const onCopy=event=>{copied=putSermonClipboard(event,payload);};
+        document.addEventListener("copy",onCopy,true);
+        try{fallback.focus();fallback.select();fallback.setSelectionRange(0,payload.text.length);document.execCommand("copy");}catch(_error){}
+        finally{
+            document.removeEventListener("copy",onCopy,true);fallback.remove();
+            if(previous&&selection){selection.removeAllRanges();selection.addRange(previous);}
+        }
+        if(copied)toast("Sermon outline copied with formatting.");
+        else await copyScripture(payload.text,"Sermon outline (plain text only)");
+    }
     async function copyScripture(text,kind="Scripture") {
         if (navigator.clipboard?.writeText && window.isSecureContext) {
             try { await navigator.clipboard.writeText(text); toast(kind+" copied with its reference."); return; } catch (_error) {}
@@ -634,7 +727,8 @@
         const action = button.dataset.selectionAction;
         if (action === "copy") {
             const snapshot = pendingSelection;
-            await copyScripture(snapshot.reference + (snapshot.study ? "" : " (" + translationLabel() + ")") + "\n" + snapshot.ranges.map(span => span.selected_text).join("\n"));
+            if(snapshot.sermonCopy)await copySermonOutline(snapshot.sermonCopy);
+            else await copyScripture(snapshot.reference + (snapshot.study ? "" : " (" + translationLabel() + ")") + "\n" + snapshot.ranges.map(span => span.selected_text).join("\n"));
         } else if (action === "share") {
             const snapshot=pendingSelection;
             const text=snapshot.reference+(snapshot.study?"":" ("+translationLabel()+")")+"\n"+
