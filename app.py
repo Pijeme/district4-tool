@@ -1094,6 +1094,8 @@ def _get_report_status_column(ws):
 
 
 def _get_scope_church_keys(area_number: str, sub_area: str = ""):
+    if _is_special_area(area_number):
+        return set()
     db = get_db()
     params = [str(area_number or "").strip()]
     extra = ""
@@ -1158,6 +1160,7 @@ def _get_report_scope_sheet_rows(year: int, month: int, area_number: str, sub_ar
           AND r.month = ?
           AND r.sheet_row IS NOT NULL
           AND TRIM(COALESCE(a.age, '')) = TRIM(?)
+          AND TRIM(COALESCE(a.age, '')) <> '0'
           AND LOWER(TRIM(COALESCE(a.position, ''))) = 'pastor'
           {sub_sql}
         ORDER BY r.sheet_row ASC
@@ -1215,6 +1218,7 @@ def _get_report_status_records_for_scope(year: int, month: int, area_number: str
         WHERE r.year = ?
           AND r.month = ?
           AND TRIM(COALESCE(a.age, '')) = TRIM(?)
+          AND TRIM(COALESCE(a.age, '')) <> '0'
           AND LOWER(TRIM(COALESCE(a.position, ''))) = 'pastor'
           {sub_sql}
         ORDER BY r.sheet_row DESC
@@ -1308,6 +1312,8 @@ def _mark_scope_rows_for_print(job, print_label: str):
 
 
 def _get_scope_submitted_count(year: int, month: int, area_number: str, sub_area: str = "") -> int:
+    if _is_special_area(area_number):
+        return 0
     db = get_db()
     params = [int(year), int(month), str(area_number or "").strip()]
     extra = ""
@@ -2645,6 +2651,24 @@ def get_verse_of_the_day(today=None):
 # ========================
 
 
+def _is_special_area(value):
+    return str(value if value is not None else "").strip() == "0"
+
+
+def _start_special_account_session(row):
+    """Area 0 accounts keep shared access, never staff/report privileges."""
+    session.clear()
+    session.permanent = True
+    username = str(row["username"] or "").strip()
+    session.update(
+        username=username, pledge_actor=username, name=row["name"] or "",
+        church_id=str(row["sex"] or "").strip(), church_address=row["church_address"] or "",
+        area="0", role="Special Account", selected_position="member",
+        member_logged_in=True, special_account=True,
+        contact=row["contact"] or "", birthday=row["birthday"] or "",
+    )
+
+
 def ao_logged_in():
     return session.get("ao_logged_in") is True
 
@@ -2690,7 +2714,7 @@ def _pastor_username_in_current_ao_scope(username: str):
     ).fetchone()
     if not row:
         return False
-    if str(row["position"] or "").strip().lower() != "pastor":
+    if _is_special_area(row["age"]) or str(row["position"] or "").strip().lower() != "pastor":
         return False
     return _account_row_in_current_ao_scope(row)
 
@@ -2708,7 +2732,7 @@ def _church_in_current_ao_scope(church_key: str):
     if not row:
         return False
     scope = current_ao_scope()
-    if str(row["age"] or "").strip() != scope["area"]:
+    if _is_special_area(row["age"]) or str(row["age"] or "").strip() != scope["area"]:
         return False
     if ao_is_sub_area_overseer() and str(row["sub_area"] or "").strip() != scope["sub_area"]:
         return False
@@ -2854,7 +2878,7 @@ def website_actor():
         name, role = session.get("name") or session.get("pastor_name"), "Pastor"
     elif session.get("member_logged_in"):
         username = session.get("username")
-        name, role = session.get("name"), "Member"
+        name, role = session.get("name"), "Special Account" if session.get("special_account") else "Member"
     else:
         return {"key": "guest", "username": "", "name": "Guest", "role": "Guest"}
     username = str(username or "").strip()[:150]
@@ -3318,7 +3342,7 @@ def _insert_pastor_login_event(row):
 
     # Only real Pastor accounts should create pastor-login notifications.
     # Member, AO, Sub Area Overseer, DO, and AO-selected pastor tool views are ignored.
-    if role_key and role_key != "pastor":
+    if _is_special_area(row["age"] if "age" in row.keys() else "") or (role_key and role_key != "pastor"):
         return
 
     username = str((row["username"] if "username" in row.keys() else "") or "").strip()
@@ -3364,6 +3388,21 @@ def _insert_pastor_login_event(row):
 
 @app.before_request
 def restrict_member_staff_tools():
+    # Normalize old signed-in staff sessions as well as new logins. The actual
+    # account area is authoritative, not an AO's temporary working area.
+    if request.endpoint not in ("static", "healthz") and (session.get("ao_logged_in") or session.get("pastor_logged_in")):
+        username = str((session.get("ao_username") if session.get("ao_logged_in") else session.get("pastor_username")) or "").strip()
+        if username:
+            row = get_db().execute(
+                """SELECT username,name,sex,church_address,age,contact,birthday
+                   FROM sheet_accounts_cache WHERE LOWER(TRIM(username))=LOWER(TRIM(?))""",
+                (username,),
+            ).fetchone()
+            if row and _is_special_area(row["age"]):
+                _start_special_account_session(row)
+    if session.get("member_logged_in") and _is_special_area(session.get("area")):
+        session["special_account"] = True
+        session["role"] = "Special Account"
     if session.get("member_logged_in") is not True:
         return None
     # Protect all subroutes and JSON endpoints, not just the menu links.
@@ -3517,6 +3556,9 @@ def splash():
             ).fetchone()
 
             if row and str(row["password"] or "").strip() == password:
+                if _is_special_area(row["age"]):
+                    _start_special_account_session(row)
+                    return redirect(url_for("bulletin"))
                 username = str(row["username"] or "").strip()
                 session.clear()
                 session.permanent = True
@@ -3985,6 +4027,8 @@ def _build_prayer_posts(area_directory, current_user_key, current_church_display
 
 
 def _build_report_recognition_posts(area_number, area_directory, today):
+    if _is_special_area(area_number):
+        return []
     posts = []
 
     expected_churches = area_directory["churches"]
@@ -4476,10 +4520,13 @@ def pastor_login():
             error = "Username and password are required."
         else:
             row = get_db().execute(
-                "SELECT username, password, name, church_address, sex, age, position, sub_area FROM sheet_accounts_cache WHERE username = ?",
+                "SELECT username, password, name, church_address, sex, age, position, sub_area, contact, birthday FROM sheet_accounts_cache WHERE username = ?",
                 (username,),
             ).fetchone()
 
+            if row and str(row["password"] or "").strip() == password and _is_special_area(row["age"]):
+                _start_special_account_session(row)
+                return redirect(url_for("bulletin"))
             if (row and str(row["password"] or "").strip() == password
                     and str(row["position"] or "").strip().lower() == "pastor"):
                 session.clear()
@@ -4509,7 +4556,7 @@ def _get_cached_pastor_account(pastor_username: str):
         """
         SELECT username, name, church_address, sex, age
         FROM sheet_accounts_cache
-        WHERE username = ?
+        WHERE username = ? AND TRIM(COALESCE(age,'')) <> '0'
         """,
         ((pastor_username or "").strip(),),
     ).fetchone()
@@ -4959,6 +5006,7 @@ def pastor_tool():
             SELECT username, sex
             FROM sheet_accounts_cache
             WHERE TRIM(age) = TRIM(?)
+              AND TRIM(COALESCE(age,'')) <> '0'
               AND LOWER(COALESCE(position,'')) = 'pastor'
               AND TRIM(username) != ''
               AND (? = '' OR TRIM(COALESCE(sub_area,'')) = TRIM(?))
@@ -5434,7 +5482,7 @@ def ao_login():
 
         row = get_db().execute(
             """
-            SELECT username, password, name, age, sex, position, sub_area
+            SELECT username, password, name, age, sex, position, sub_area, church_address, contact, birthday
             FROM sheet_accounts_cache
             WHERE username = ?
             """,
@@ -5442,6 +5490,9 @@ def ao_login():
         ).fetchone()
 
         if row and (str(row["password"] or "").strip() == password):
+            if _is_special_area(row["age"]):
+                _start_special_account_session(row)
+                return redirect(url_for("bulletin"))
             pos = str((row["position"] if "position" in row.keys() else "") or "").strip().lower()
             if pos in ("area overseer", "sub area overseer"):
                 session.clear()
