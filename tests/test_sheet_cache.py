@@ -140,6 +140,45 @@ class CacheSafetyTests(unittest.TestCase):
             state.clear()
         return self.client.post('/',data={'username':username,'password':password})
 
+    def test_area_zero_special_accounts_keep_shared_access_without_reporting(self):
+        with appmod.app.app_context():
+            db=appmod.get_db()
+            db.execute("UPDATE sheet_accounts_cache SET age='0' WHERE username='pastorone'")
+            db.commit()
+        for login_path in ('/', '/pastor-login', '/ao-login'):
+            with self.subTest(login_path=login_path):
+                response=self.client.post(login_path,data={'username':'pastorone','password':'test-password'})
+                self.assertEqual(response.status_code,302)
+                with self.client.session_transaction() as state:
+                    self.assertTrue(state['special_account'])
+                    self.assertEqual(state['role'],'Special Account')
+                    self.assertTrue(state['member_logged_in'])
+                    self.assertNotIn('pastor_logged_in',state)
+                    self.assertNotIn('ao_logged_in',state)
+                for path in ('/pastor-tool','/church-progress/ChurchA','/ao-tool','/api/ao-tool/area-progress-monitor/snapshot'):
+                    self.assertEqual(self.client.get(path).status_code,403)
+        with patch.dict(appmod.app.config,BIBLE_STUDY_DATABASE=os.path.join(self.directory.name,'bible.db')):
+            for path in ('/prayer-request','/schedules','/pastor-resources','/pastor-resources/bible-study'):
+                self.assertEqual(self.client.get(path).status_code,200)
+            html=self.client.get('/prayer-request').get_data(as_text=True)
+            self.assertIn('Special Account',html)
+            self.assertNotIn("<span>Pastor's Tool</span>",html)
+            self.assertNotIn('<span>AO Tool</span>',html)
+            self.assertNotIn('<span>Church Progress</span>',html)
+        with appmod.app.test_request_context():
+            from flask import session
+            session.update(special_account=True,special_reader_role='pastor',role='Special Account',member_logged_in=True,username='pastorone')
+            self.assertEqual(pastor_resources.current_reader_user_key(),'pastor:pastorone')
+            self.assertEqual(appmod._get_scope_church_keys('0'),set())
+            self.assertEqual(appmod._get_scope_submitted_count(2026,11,'0'),0)
+            self.assertIsNone(appmod._get_cached_pastor_account('pastorone'))
+        # An existing logged-in session is downgraded without signing out.
+        self.login(pastor=True)
+        self.assertEqual(self.client.get('/pastor-tool').status_code,403)
+        with self.client.session_transaction() as state:
+            self.assertTrue(state['special_account'])
+            self.assertNotIn('pastor_logged_in',state)
+
     def test_member_login_uses_members_mirror_and_sets_only_member_session(self):
         response=self.member_login('ALICE')
         self.assertEqual(response.status_code,302)
