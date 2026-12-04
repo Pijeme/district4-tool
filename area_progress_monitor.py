@@ -552,6 +552,8 @@ def get_aopt_amount_from_cache(month_label: str, area_number: str = "", sub_area
 
 
 def _fetch_scope_churches(scope: Scope) -> dict[str, dict[str, Any]]:
+    if str(scope.area).strip() == '0':
+        return {}
     conn = _connect()
     params: list[Any] = [scope.area]
     extra = ""
@@ -783,6 +785,8 @@ def _choose_report_timestamp(row: sqlite3.Row) -> datetime | None:
 
 
 def _submission_rows_for_month(scope: Scope, target_year: int, target_month: int, churches: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    if str(scope.area).strip() == '0':
+        return {}
     conn = _connect()
     params = [target_year, target_month, scope.area]
     extra = ""
