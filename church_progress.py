@@ -253,6 +253,7 @@ def _church_info(church_id: str) -> dict[str, Any] | None:
             TRIM(COALESCE(position,'')) AS position
         FROM sheet_accounts_cache
         WHERE LOWER(TRIM(COALESCE(position,''))) = 'pastor'
+          AND TRIM(COALESCE(age,'')) <> '0'
         ORDER BY church_name
         """
     ).fetchall()
