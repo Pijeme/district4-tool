@@ -2660,11 +2660,12 @@ def _start_special_account_session(row):
     session.clear()
     session.permanent = True
     username = str(row["username"] or "").strip()
+    reader_role = str(row["position"] or "member").strip().lower() or "member"
     session.update(
         username=username, pledge_actor=username, name=row["name"] or "",
         church_id=str(row["sex"] or "").strip(), church_address=row["church_address"] or "",
         area="0", role="Special Account", selected_position="member",
-        member_logged_in=True, special_account=True,
+        member_logged_in=True, special_account=True, special_reader_role=reader_role,
         contact=row["contact"] or "", birthday=row["birthday"] or "",
     )
 
@@ -3394,7 +3395,7 @@ def restrict_member_staff_tools():
         username = str((session.get("ao_username") if session.get("ao_logged_in") else session.get("pastor_username")) or "").strip()
         if username:
             row = get_db().execute(
-                """SELECT username,name,sex,church_address,age,contact,birthday
+                """SELECT username,name,sex,church_address,age,contact,birthday,position
                    FROM sheet_accounts_cache WHERE LOWER(TRIM(username))=LOWER(TRIM(?))""",
                 (username,),
             ).fetchone()
@@ -3402,6 +3403,7 @@ def restrict_member_staff_tools():
                 _start_special_account_session(row)
     if session.get("member_logged_in") and _is_special_area(session.get("area")):
         session["special_account"] = True
+        session.setdefault("special_reader_role", "member")
         session["role"] = "Special Account"
     if session.get("member_logged_in") is not True:
         return None
