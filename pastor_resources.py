@@ -6431,7 +6431,7 @@ def current_reader_user_key():
         ).strip().lower()
 
         role = str(
-            session.get("role")
+            (session.get("special_reader_role") if session.get("special_account") else session.get("role"))
             or "member"
         ).strip().lower()
 
