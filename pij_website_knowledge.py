@@ -344,6 +344,7 @@ def _authorized_pastor_rows(db, ident):
                google_pin_location, latitude, longitude
         FROM sheet_accounts_cache
         WHERE LOWER(TRIM(COALESCE(position,'')))='pastor'
+          AND TRIM(COALESCE(age,'')) <> '0'
         ORDER BY CAST(COALESCE(age,'0') AS INTEGER), sex, church_address
     """).fetchall()
 
