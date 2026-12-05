@@ -467,6 +467,9 @@ body.bible-study-page.bs-ios-keyboard{top:var(--bs-viewport-offset-top,0px);bott
 .bs-notes-editor{user-select:text;-webkit-user-select:text;touch-action:pan-y pinch-zoom;scroll-margin-bottom:180px}
 /* Let WebKit handle long presses and selection-handle drags in Format mode. */
 .bs-root[data-ios-viewport=true]:not([data-notes-read=true]) .bs-notes-editor[contenteditable=false]{touch-action:auto;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+/* iPad uses the same native selection surface in Format and focused Read Notes. */
+.bs-root[data-notes-ipad=true] .bs-notes-editor[contenteditable=false]{touch-action:auto;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+.bs-root[data-notes-ipad=true] .bs-notes-editor[contenteditable=false]::selection,.bs-root[data-notes-ipad=true] .bs-notes-editor[contenteditable=false] ::selection{background:#bcd5f5;color:inherit}
 .bs-root #bsNotesTools:focus{outline:none}
 .bs-root #bsNotesTools #bsNotesFormat{display:block;margin:0;padding:0;border:0;border-radius:0;background:transparent}
 .bs-root #bsNotesTools .bs-notes-font-row{display:grid;grid-template-columns:minmax(65px,min(50%,280px)) 54px 30px 30px 80px;align-items:center;gap:4px;margin:0 28px 5px 0;padding:0;border:0}
