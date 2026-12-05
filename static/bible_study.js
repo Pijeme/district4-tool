@@ -1970,12 +1970,14 @@
     let notesMenuOpen=false,notesToolbarPointerUntil=0,notesSelecting=false,notesFormatting=false;
     let notesSelectionSettleTimer=null,notesReferencePointerDuration=0,notesReferencePointerStart=0;
     const notesIsIPad=/iPad/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
-    const notesNativeTouchSelection=()=>iosViewport&&!notesTyping&&!notesReadMode;
+    const notesIPadSelection=()=>notesIsIPad&&!notesTyping;
+    const notesNativeTouchSelection=()=>iosViewport&&!notesTyping&&(!notesReadMode||notesIsIPad);
+    root.dataset.notesIpad=String(notesIsIPad);
     // Keep the existing touch workflow on phones, tablets and touch-capable devices.
     const notesDesktop=!iosViewport&&!window.IOWOAndroid&&!navigator.maxTouchPoints&&!window.matchMedia("(any-pointer: coarse)").matches&&window.matchMedia("(pointer: fine) and (hover: hover)").matches;
     function notesScheduleSelectionTools(){
         clearTimeout(notesSelectionSettleTimer);
-        notesSelectionSettleTimer=setTimeout(()=>{if(!notesSelecting)notesShowSelectionTools();},350);
+        notesSelectionSettleTimer=setTimeout(()=>{if(!notesSelecting&&!notesHandleDrag)notesShowSelectionTools();},notesIPadSelection()?140:350);
     }
     let notesToolPointer=null,notesToolPositionTimer=null;
     let notesModePointer=null,notesModePositionTimer=null;
@@ -2001,12 +2003,12 @@
             if(!notesRange||notesRange.collapsed)return;
             event.preventDefault();event.stopPropagation();clearTimeout(notesSelectionSettleTimer);
             notesHandleDrag={side,id:event.pointerId,range:notesRange.cloneRange()};
-            handle.setPointerCapture(event.pointerId);
+            try{handle.setPointerCapture(event.pointerId);}catch(_error){}
         });
         handle.addEventListener("pointermove",event=>{
             if(notesHandleDrag?.id!==event.pointerId)return;
             event.preventDefault();
-            const x=event.clientX,y=event.clientY-12;
+            const x=event.clientX,y=event.clientY+(side==="start"?18:-18);
             let point=document.caretRangeFromPoint?.(x,y);
             if(!point&&document.caretPositionFromPoint){
                 const caret=document.caretPositionFromPoint(x,y);
@@ -2038,9 +2040,13 @@
         const pane=element("Bible").getBoundingClientRect();
         notesHandles.forEach((handle,index)=>{
             const rect=index?rects.at(-1):rects[0];
-            const x=rect&&(index?rect.right:rect.left),y=rect&&rect.bottom;
+            const x=rect&&(index?rect.right:rect.left),y=rect&&(index?rect.bottom:rect.top);
             handle.hidden=!rect||y<pane.top||y>pane.bottom||x<pane.left||x>pane.right;
-            if(!handle.hidden){handle.style.left=x+"px";handle.style.top=(y-2)+"px";}
+            if(!handle.hidden){
+                handle.style.left=x+"px";
+                handle.style.top=(index?y-2:rect.top-36)+"px";
+                handle.style.transform=index?"translate(-50%,0)":"translate(-50%,0) rotate(180deg)";
+            }
         });
     }
     element("Bible").addEventListener("scroll",notesPositionHandles,{passive:true});
@@ -2133,7 +2139,9 @@
         if(!window.CSS?.highlights||typeof window.Highlight!=="function")return;
         const selection=window.getSelection();
         const nativeRange=selection?.rangeCount&&!selection.isCollapsed&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode)?selection.getRangeAt(0):null;
-        const visibleRange=notesIsIPad&&notesNativeTouchSelection()?(notesHandleDrag?notesRange:(nativeRange||((notesMenuOpen&&notesFormatting)?notesRange:null))):((notesKeyboardClosing||(notesFormatting&&notesMenuOpen))?notesRange:null);
+        // Let WebKit paint its normal Bible-like selection. Only use the
+        // fallback if an iPad toolbar control has taken the native selection.
+        const visibleRange=notesIPadSelection()?(!nativeRange&&notesMenuOpen&&notesRange&&!notesRange.collapsed?notesRange:null):((notesKeyboardClosing||(notesFormatting&&notesMenuOpen))?notesRange:null);
         if(visibleRange&&!visibleRange.collapsed&&notesEditor.contains(visibleRange.commonAncestorContainer))CSS.highlights.set("sermon-format-selection",new Highlight(visibleRange));
         else CSS.highlights.delete("sermon-format-selection");
     }
@@ -2162,7 +2170,7 @@
         if(!notesMenuOpen||notesDesktop)return;
         notesFormattingKeyboard(true);
         const selection=window.getSelection();
-        if(selection?.rangeCount&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode))notesRange=selection.getRangeAt(0).cloneRange();
+        if(selection?.rangeCount&&(!notesIPadSelection()||!selection.isCollapsed)&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode))notesRange=selection.getRangeAt(0).cloneRange();
         notesPaintFormattingSelection();
         if(!iosViewport&&!navigator.maxTouchPoints&&!window.matchMedia("(any-pointer: coarse)").matches&&!window.IOWOAndroid)return;
         if(notesEditor===document.activeElement||!notesTools.contains(document.activeElement)){
@@ -2170,6 +2178,7 @@
             target.focus({preventScroll:true});
         }
         notesEditor.blur();try {navigator.virtualKeyboard?.hide();}catch(_){}
+        if(notesIPadSelection())notesPaintFormattingSelection();
     }
     function notesDisplaySize(value){
         const control=element("NotesFontSize"),key=String(value);
@@ -2181,15 +2190,18 @@
         root.style.setProperty("--bs-notes-tools-clearance","0px");
         clearTimeout(notesToolPositionTimer);notesToolPointer=null;
         notesMenuOpen=false;notesTools.removeAttribute("data-open");
-        if(notesIsIPad&&notesNativeTouchSelection()){notesRange=null;notesHandles.forEach(handle=>{handle.hidden=true;});}
+        if(notesIPadSelection()){notesRange=null;notesHandles.forEach(handle=>{handle.hidden=true;});}
         notesTools.hidden=true;
         notesFormattingKeyboard(false);notesPaintFormattingSelection();
     }
     function notesShowSelectionTools(){
         if((notesTyping&&!notesDesktop)||element("NotesPanel").hidden||element("NotesWorkspace").hidden)return notesCloseMenu();
         const selection=window.getSelection();
-        if(!selection?.rangeCount||selection.isCollapsed||!selection.toString().trim()||!notesEditor.contains(selection.anchorNode)||!notesEditor.contains(selection.focusNode))return;
-        notesRange=selection.getRangeAt(0).cloneRange();notesCloseActions();
+        const valid=selection?.rangeCount&&!selection.isCollapsed&&selection.toString().trim()&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode);
+        if(valid)notesRange=selection.getRangeAt(0).cloneRange();
+        else if(notesIPadSelection()&&performance.now()>=notesToolbarPointerUntil&&!notesTools.contains(document.activeElement)){notesCloseMenu();return;}
+        else if(!notesIPadSelection()||!notesRange||notesRange.collapsed||!notesEditor.contains(notesRange.commonAncestorContainer))return;
+        notesCloseActions();
         if(!notesMenuOpen){
             notesMenuOpen=true;notesTools.dataset.open="true";
         }
@@ -2204,7 +2216,10 @@
         if(selection?.rangeCount&&!selection.isCollapsed&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode))notesRange=selection.getRangeAt(0).cloneRange();
         // Park focus only after the user chooses a formatting control. Keep the
         // control still until its click, even while the keyboard is closing.
-        notesParkFormattingFocus(control);
+        // A read-only iPad range needs no keyboard dismissal or refocus for
+        // a button. Keep native handles alive until the formatting click.
+        if(notesIPadSelection()&&control.tagName==="BUTTON"){notesFormattingKeyboard(true);notesPaintFormattingSelection();}
+        else notesParkFormattingFocus(control);
     },{passive:true});
     for(const type of ["pointerup","pointercancel"])document.addEventListener(type,event=>{
         if(event.pointerId!==notesToolPointer)return;
@@ -2214,7 +2229,7 @@
     notesTools.addEventListener("click",()=>{
         clearTimeout(notesToolPositionTimer);notesToolPointer=null;requestAnimationFrame(notesPositionTools);
     });
-    notesTools.addEventListener("focusin",()=>{if(notesDesktop)return;notesFormattingKeyboard(true);notesPaintFormattingSelection();notesEditor.blur();});
+    notesTools.addEventListener("focusin",()=>{if(notesDesktop)return;notesFormattingKeyboard(true);notesPaintFormattingSelection();if(!notesIPadSelection())notesEditor.blur();});
     // Keep the editor's native range and formatting/save functions.
     notesTools.addEventListener("mousedown",event=>{if(event.target.closest("button"))event.preventDefault();});
     notesTools.addEventListener("click",event=>{
@@ -2240,9 +2255,9 @@
     notesEditor.addEventListener("pointerdown",event=>{
         if(!event.isPrimary||event.button!==0)return;
         notesSelecting=true;clearTimeout(notesSelectionSettleTimer);
-        if(notesIsIPad&&notesNativeTouchSelection()){
-            // A new tap starts a fresh selection; only handle drags extend it.
-            if(notesRange&&!notesRange.collapsed){window.getSelection()?.removeAllRanges();notesRange=null;notesCloseMenu();}
+        if(notesIPadSelection()){
+            // As in the Bible reader, do not clear or recreate the browser's
+            // range on touch down. Native handles can extend the selection.
             notesPaintFormattingSelection();
         }
         if(!notesNativeTouchSelection()){notesFormattingKeyboard(false);notesPaintFormattingSelection();}
@@ -2714,7 +2729,7 @@
         if(read){if(notesEditor.parentElement!==preview)preview.append(notesEditor);}
         else if(notesEditor.parentElement===preview)preview.before(notesEditor);
         element("NotesModeHelp").textContent=read?"Select words to highlight or format.":notesDesktop?"Type or paste directly. Select text to show formatting tools.":"Choose Format to select words, or Keyboard to type.";
-        if(changed)window.getSelection()?.removeAllRanges();
+        if(changed){window.getSelection()?.removeAllRanges();if(notesIsIPad){notesRange=null;notesPaintFormattingSelection();}}
         notesRenderReferences();
         notesUpdateReadingView();
         if(changed){pane.scrollTop=read?notesReadingScroll:notesEditingScroll;requestAnimationFrame(()=>{pane.scrollTop=read?notesReadingScroll:notesEditingScroll;});}
@@ -2733,11 +2748,17 @@
     document.addEventListener("selectionchange",()=>{
         const selection=window.getSelection();
         if(notesHandleDrag)return;
+        if(notesIPadSelection()){
+            const valid=selection?.rangeCount&&!selection.isCollapsed&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode);
+            if(!valid&&notesRange&&!notesRange.collapsed&&(notesSelecting||performance.now()<notesToolbarPointerUntil||notesTools.contains(document.activeElement))){
+                notesPaintFormattingSelection();return;
+            }
+        }
         if(notesKeyboardClosing&&notesRange&&!notesRange.collapsed&&(!selection?.rangeCount||selection.isCollapsed||!notesEditor.contains(selection.anchorNode)||!notesEditor.contains(selection.focusNode)))return;
         if(selection?.rangeCount&&notesEditor.contains(selection.anchorNode)&&notesEditor.contains(selection.focusNode)){
             if(notesMenuOpen&&selection.isCollapsed&&notesTools.contains(document.activeElement))return;
             notesRange=selection.getRangeAt(0).cloneRange();
-            if(notesIsIPad&&notesNativeTouchSelection())notesPaintFormattingSelection();
+            if(notesIPadSelection())notesPaintFormattingSelection();
             const parent=selection.anchorNode.nodeType===Node.ELEMENT_NODE?selection.anchorNode:selection.anchorNode.parentElement;
             if(parent){const css=getComputedStyle(parent),family=css.fontFamily.split(",")[0].replace(/^["']|["']$/g,"");
                 if(notesFonts.includes(family))element("NotesFont").value=family;
@@ -2866,7 +2887,7 @@
     element("NotesFormat").addEventListener("mousedown",event=>{if(event.target.closest("button"))event.preventDefault();});
     function notesFormat(command,value){
         if(!notesActive||(notesTyping&&!notesDesktop)||(notesReadMode&&["delete","case"].includes(command)))return;
-        const focus=document.activeElement;if(!notesDesktop)notesSetTyping(false,{close:false});
+        const focus=document.activeElement;if(!notesDesktop&&!notesIPadSelection())notesSetTyping(false,{close:false});
         if(command==="undo")notesUndo();else notesTransformSelection(command,value);
         if(notesDesktop){if(!notesReadMode)notesEditor.focus({preventScroll:true});notesRestoreNativeSelection();notesPaintFormattingSelection();}
         else notesParkFormattingFocus(focus);
