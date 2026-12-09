@@ -67,6 +67,11 @@ def register_media_studio_routes(app, owner):
                     id INTEGER PRIMARY KEY CHECK(id=1), private_key BLOB NOT NULL);
                 CREATE TABLE IF NOT EXISTS license_audit (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, subject TEXT NOT NULL, created INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS workspace_records (
+                    account_key TEXT NOT NULL, category TEXT NOT NULL, record_id TEXT NOT NULL,
+                    version INTEGER NOT NULL, updated INTEGER NOT NULL, payload TEXT NOT NULL,
+                    mutation_id TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(account_key,category,record_id));
                 CREATE TABLE IF NOT EXISTS attempts (
                     key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS setlists (
@@ -370,6 +375,89 @@ def register_media_studio_routes(app, owner):
             row = db.execute("SELECT * FROM setlists WHERE account_key=? AND setlist_id=?", (key, sid)).fetchone()
         return jsonify(ok=True, setlist=setlist_view(row))
 
+    # Portable metadata only. Never accept media files, local paths or credentials.
+    PORTABLE = {
+        "scenes", "lyrics_presets", "verse_lists", "scripture_presets",
+        "scripture_settings", "settings", "personal_songs", "announcements", "audio_mixes"
+    }
+    PORTABLE_SETTINGS = {
+        "style-facebook", "style-led", "quickTransition", "standby-screen",
+        "mediaFavorites", "defaultCameraFrameStyle", "instantCameraSwitch",
+        "shortcut-bank", "startupWorkspace"
+    }
+    def portable_category(category, rid):
+        return (category in PORTABLE and isinstance(rid, str) and 0 < len(rid) <= 180
+                and all(ord(ch) >= 32 for ch in rid)
+                and (category != "settings" or rid in PORTABLE_SETTINGS)
+                and (category != "scripture_settings" or rid in ("defaultPreset-facebook","defaultPreset-led")))
+    def portable_value(value, depth=0):
+        if depth > 24:
+            return False
+        if isinstance(value, dict):
+            if len(value)>2000:
+                return False
+            for k,v in value.items():
+                if k.lower() in {"token","password","secret","credential","credentials","sourcepath","filepath","url","mediasnapshot","cameraid","broadcastoutput","monitoroutput","mediaoutput","device","deviceid"}:
+                    return False
+                if not portable_value(v,depth+1):
+                    return False
+            return True
+        if isinstance(value, list):
+            return len(value)<=5000 and all(portable_value(v,depth+1) for v in value)
+        if isinstance(value,str):
+            return len(value)<=100000 and not value.lower().startswith(("data:","file:","blob:"))
+        return value is None or isinstance(value,(bool,int,float))
+    def workspace_view(row):
+        return {"category":row["category"],"id":row["record_id"],"version":row["version"],
+                "updated":row["updated"],"deleted":bool(row["deleted"]),
+                "value":None if row["deleted"] else json.loads(row["payload"])}
+    @api.post("/workspace/list")
+    def workspace_list():
+        body=request.get_json()
+        category,after=body.get("category",""),body.get("after","")
+        if not isinstance(category,str) or category not in PORTABLE or not isinstance(after,str) or len(after)>180:
+            return error("Invalid workspace category or cursor.",400)
+        with database() as db:
+            rows=db.execute("SELECT * FROM workspace_records WHERE account_key=? AND category=? AND record_id>? ORDER BY record_id LIMIT 11",
+                (g.studio_profile["account_id"],category,after)).fetchall()
+        return jsonify(ok=True,records=[workspace_view(row) for row in rows[:10]],
+                       next_cursor=rows[9]["record_id"] if len(rows)>10 else None)
+    @api.post("/workspace/save")
+    def workspace_save():
+        body=request.get_json()
+        category,rid=body.get("category"),body.get("id")
+        version,mutation,deleted=body.get("base_version"),body.get("mutation_id"),body.get("deleted",False)
+        if not isinstance(category,str) or not portable_category(category,rid) or type(version) is not int or not 0<=version<2147483647 or not isinstance(mutation,str) or not ID.fullmatch(mutation) or type(deleted) is not bool:
+            return error("Invalid workspace record.",400)
+        value=None if deleted else body.get("value")
+        if not portable_value(value):
+            return error("Workspace record contains unsupported or local-only data.",400)
+        try:
+            encoded=json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False)
+        except (ValueError,TypeError):
+            return error("Invalid workspace data.",400)
+        size=len(encoded.encode("utf-8"))
+        if size>200000:
+            return error("Workspace record exceeds 200 KB.",413)
+        key=g.studio_profile["account_id"]
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM devices WHERE device_id=? AND revoked=0",(g.studio_device["device_id"],)).fetchone():
+                return error("Device deactivated.",401)
+            row=db.execute("SELECT * FROM workspace_records WHERE account_key=? AND category=? AND record_id=?",(key,category,rid)).fetchone()
+            if row and row["mutation_id"]==mutation:
+                if row["payload"]!=encoded or bool(row["deleted"])!=deleted:
+                    return error("Mutation ID already used.",409)
+                return jsonify(ok=True,record=workspace_view(row))
+            if version!=(row["version"] if row else 0):
+                return jsonify(ok=False,error="Workspace record changed on another computer.",current=workspace_view(row) if row else None),409
+            count,total=db.execute("SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM workspace_records WHERE account_key=?",(key,)).fetchone()
+            if (not row and count>=5000) or total-(len(row["payload"].encode("utf-8")) if row else 0)+size>25*1024*1024:
+                return error("Private workspace storage limit reached.",409)
+            db.execute("INSERT OR REPLACE INTO workspace_records VALUES(?,?,?,?,?,?,?,?)",(key,category,rid,version+1,int(time.time()),encoded,mutation,int(deleted)))
+            row=db.execute("SELECT * FROM workspace_records WHERE account_key=? AND category=? AND record_id=?",(key,category,rid)).fetchone()
+        return jsonify(ok=True,record=workspace_view(row))
+
     @api.post("/lyrics/submit")
     def submit_song():
         import media_studio_admin as admin
@@ -468,10 +556,11 @@ def register_media_studio_routes(app, owner):
             accounts=db.execute("SELECT * FROM external_accounts ORDER BY church_name").fetchall()
             codes=db.execute("SELECT c.code_id,c.months,c.created,c.redeemed,c.cancelled,a.church_name FROM activation_codes c JOIN external_accounts a ON a.account_key=c.account_key ORDER BY c.created DESC LIMIT 500").fetchall()
             history=db.execute("SELECT action,subject,created FROM license_audit ORDER BY id DESC LIMIT 100").fetchall()
+            storage=db.execute("SELECT account_key,count(*) AS records,COALESCE(sum(length(CAST(payload AS BLOB))),0) AS bytes FROM workspace_records WHERE deleted=0 GROUP BY account_key ORDER BY bytes DESC").fetchall()
         if request.method=="POST" and generated is None:
             return redirect(url_for("media_studio_licenses"))
         response=make_response(render_template("media_studio_licenses.html",devices=devices,accounts=accounts,codes=codes,history=history,
-            generated=generated,csrf=session["website_activity_csrf"],now=int(time.time()),
+            generated=generated,storage=storage,csrf=session["website_activity_csrf"],now=int(time.time()),
             datefmt=lambda value: datetime.fromtimestamp(value,timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if value else "—"))
         response.headers["Cache-Control"]="private, no-store"
         response.headers["X-Robots-Tag"]="noindex, nofollow"
