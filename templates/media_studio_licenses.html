@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Media Studio | Licenses{% endblock %}
+{% block content %}
+<style>
+.lic{max-width:1150px;margin:20px auto;padding:16px;line-height:1.5}.lic h1{margin:0}.lic section{border:1px solid #82958c66;border-radius:12px;margin:15px 0;padding:16px}.lic .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.lic .cards div{border:1px solid #82958c66;border-radius:10px;padding:14px}.lic .cards strong{display:block;font-size:24px}.lic .scroll{overflow-x:auto}.lic table{width:100%;border-collapse:collapse;white-space:nowrap}.lic th,.lic td{text-align:left;padding:9px;border-bottom:1px solid #82958c44;font-size:13px}.lic form.inline{display:inline}.lic input,.lic select,.lic button{margin:5px;padding:8px;max-width:100%}.lic .code{overflow-wrap:anywhere;user-select:all;font-weight:bold;font-family:monospace;font-size:19px}.lic .muted{opacity:.75;font-size:13px}
+</style>
+<main class="lic">
+<a href="{{ url_for('media_studio_developer_page') }}">← IOWO Media Studio</a>
+<h1>License &amp; Device Management</h1><p class="muted">Owner only · Activated installations, not unregistered downloads. Last connection is server activity, not live attendance.</p>
+<div class="cards">
+<div><strong>{{ devices|length }}</strong>Total activations</div>
+<div><strong>{{ devices|rejectattr('church_name')|list|length }}</strong>IOWO devices</div>
+<div><strong>{{ accounts|length }}</strong>External workspaces</div>
+<div><strong>{{ devices|selectattr('revoked')|list|length }}</strong>Revoked</div>
+<div><strong>{{ devices|selectattr('expires')|selectattr('expires','le',now)|list|length }}</strong>Expired licenses</div>
+</div>
+<section><h2>Generate single-use code</h2>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="generate">
+<label>New church name <input name="church" maxlength="150" placeholder="Church / ministry"></label>
+<label>Or renew / replace device for existing church <select name="subject"><option value="">New church</option>{% for a in accounts %}<option value="{{ a.account_key }}">{{ a.church_name }} ({{ a.account_key[-8:] }})</option>{% endfor %}</select></label>
+<label>Validity <select name="months"><option value="1">1 calendar month</option><option value="12">1 calendar year</option></select></label><button type="submit">Generate</button></form>
+{% if generated %}<p>Copy this code now. The plaintext is not stored and cannot be retrieved later.</p><p class="code" id="new-code">{{ generated }}</p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('new-code').textContent)">Copy code</button>{% endif %}
+<p class="muted">Validity begins on redemption; same-device renewal extends a current license. Offline revocation cannot be immediate. Contact: Pijeme Franco Walawala on Facebook Messenger.</p></section>
+<section><h2>Registered devices</h2><div class="scroll"><table><thead><tr><th>Account / church</th><th>Computer</th><th>Activated</th><th>Last contact</th><th>Expires</th><th>Status</th><th>Action</th></tr></thead><tbody>
+{% for d in devices %}<tr><td>{{ d.church_name or d.username }}</td><td>{{ d.device_name }}</td><td>{{ datefmt(d.created) }}</td><td>{{ datefmt(d.last_used) }}</td><td>{{ datefmt(d.expires) }}</td><td>{% if d.revoked %}Revoked{% elif d.expires and d.expires<=now %}Expired{% else %}Registered{% endif %}</td><td>{% if not d.revoked %}<form class="inline" method="post" onsubmit="return confirm('Revoke online access for this device? Offline access may persist.')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="subject" value="{{ d.device_id }}"><button>Revoke</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="7">No registrations yet.</td></tr>{% endfor %}
+</tbody></table></div><p class="muted">Existing IOWO devices are preserved. New activation is blocked when two eligible devices are registered; revoke unused devices to free a slot.</p></section>
+<section><h2>Activation codes</h2><div class="scroll"><table><thead><tr><th>Church</th><th>Duration</th><th>Created</th><th>Status</th><th>Action</th></tr></thead><tbody>{% for c in codes %}<tr><td>{{ c.church_name }}</td><td>{{ c.months }} month(s)</td><td>{{ datefmt(c.created) }}</td><td>{% if c.redeemed %}Redeemed {{ datefmt(c.redeemed) }}{% elif c.cancelled %}Cancelled{% else %}Unused{% endif %}</td><td>{% if not c.redeemed and not c.cancelled %}<form class="inline" method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="subject" value="{{ c.code_id }}"><button>Cancel</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>
+<section><h2>Recent activity</h2><div class="scroll"><table>{% for item in history %}<tr><td>{{ datefmt(item.created) }}</td><td>{{ item.action }}</td><td>{{ item.subject }}</td></tr>{% endfor %}</table></div></section>
+</main>{% endblock %}

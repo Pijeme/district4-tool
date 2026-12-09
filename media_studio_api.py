@@ -9,7 +9,12 @@ import sqlite3
 import time
 from pathlib import Path
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify, request, render_template, session, make_response, redirect, url_for, abort
+import base64
+import calendar
+from datetime import datetime, timezone
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from runtime_config import data_path
 
 PREFIX = "/api/v1/media-studio"
@@ -49,6 +54,19 @@ def register_media_studio_routes(app, owner):
                     device_name TEXT NOT NULL, created INTEGER NOT NULL, last_used INTEGER NOT NULL,
                     revoked INTEGER NOT NULL DEFAULT 0);
                 CREATE INDEX IF NOT EXISTS devices_account ON devices(account_key,revoked);
+                CREATE TABLE IF NOT EXISTS external_accounts (
+                    account_key TEXT PRIMARY KEY, church_name TEXT NOT NULL, created INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS activation_codes (
+                    code_id TEXT PRIMARY KEY, code_hash TEXT UNIQUE NOT NULL, account_key TEXT NOT NULL,
+                    months INTEGER NOT NULL CHECK(months IN (1,12)), created INTEGER NOT NULL,
+                    redeemed INTEGER, device_id TEXT, activation_nonce TEXT, cancelled INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS external_licenses (
+                    device_id TEXT PRIMARY KEY, account_key TEXT NOT NULL, expires INTEGER NOT NULL,
+                    binding TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS license_signing (
+                    id INTEGER PRIMARY KEY CHECK(id=1), private_key BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS license_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, subject TEXT NOT NULL, created INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS attempts (
                     key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS setlists (
@@ -83,7 +101,46 @@ def register_media_studio_routes(app, owner):
                 "password": password, "credential_tag": tag}
 
     def profile_public(profile):
-        return {k: profile[k] for k in ("account_id", "username", "church_id", "area", "name")}
+        result = {k: profile[k] for k in ("account_id", "username", "church_id", "area", "name")}
+        result["kind"] = profile.get("kind", "iowo")
+        result["support_exempt"] = result["kind"] == "external" or result["username"].casefold() == "pijeme"
+        return result
+
+    def external_profile(row):
+        return {"account_id": row["account_key"], "username": row["account_key"],
+                "church_id": row["account_key"], "area": "", "name": row["church_name"],
+                "kind": "external", "credential_tag": "external-v1"}
+
+    def add_months(stamp, months):
+        start = datetime.fromtimestamp(stamp, timezone.utc)
+        year, month = divmod(start.year * 12 + start.month - 1 + months, 12)
+        month += 1
+        return int(start.replace(year=year, month=month,
+                   day=min(start.day, calendar.monthrange(year, month)[1])).timestamp())
+
+    def b64(value):
+        return base64.b64encode(value).decode("ascii")
+
+    def sign_license(db, account_key, device_id, binding, expires, issued):
+        row = db.execute("SELECT private_key FROM license_signing WHERE id=1").fetchone()
+        if row:
+            private = serialization.load_der_private_key(row["private_key"], password=None)
+        else:
+            private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+            encoded = private.private_bytes(serialization.Encoding.DER,
+                serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            db.execute("INSERT INTO license_signing VALUES (1,?)", (encoded,))
+        public = private.public_key().public_numbers()
+        payload = json.dumps({"v":1,"kind":"external","account_id":account_key,"device_id":device_id,
+            "binding":binding,"expires":expires,"issued":issued},sort_keys=True,separators=(",",":")).encode()
+        signature = private.sign(payload,padding.PKCS1v15(),hashes.SHA256())
+        return {"payload":b64(payload),"signature":b64(signature),
+            "modulus":b64(public.n.to_bytes((public.n.bit_length()+7)//8,"big")),
+            "exponent":b64(public.e.to_bytes((public.e.bit_length()+7)//8,"big"))}
+
+    def audit(db, action, subject):
+        db.execute("INSERT INTO license_audit(action,subject,created) VALUES(?,?,?)",
+                   (action,subject,int(time.time())))
 
     def rate_limit(username):
         # Fixed windows shared across workers; never trust a client-supplied forwarded IP.
@@ -113,7 +170,7 @@ def register_media_studio_routes(app, owner):
             return error("Request exceeds the allowed size.", 413)
         if not isinstance(request.get_json(silent=True), dict):
             return error("A JSON object is required.", 400)
-        if request.endpoint == "media_studio_api.activate":
+        if request.endpoint in ("media_studio_api.activate", "media_studio_api.activate_code"):
             return None
         header = request.headers.get("Authorization", "")
         token = header[7:] if header.startswith("Bearer ") else ""
@@ -123,7 +180,16 @@ def register_media_studio_routes(app, owner):
             row = db.execute("SELECT * FROM devices WHERE token_hash=? AND revoked=0",
                              (hash_text(token),)).fetchone()
             device = dict(row) if row else None
-        profile = account(device["username"]) if device else None
+        profile = None
+        if device:
+            if device["credential_tag"] == "external-v1":
+                with database() as db:
+                    external = db.execute("SELECT a.* FROM external_accounts a JOIN external_licenses l ON l.account_key=a.account_key WHERE l.device_id=? AND l.expires>?",
+                                          (device["device_id"],int(time.time()))).fetchone()
+                    if external:
+                        profile = external_profile(external)
+            else:
+                profile = account(device["username"])
         if not profile or profile["account_id"] != device["account_key"] or not hmac.compare_digest(
                 profile["credential_tag"], device["credential_tag"]):
             return error("Activate this device again.", 401)
@@ -163,12 +229,57 @@ def register_media_studio_routes(app, owner):
             # Bound resources while allowing multiple installations per account.
             count = db.execute("SELECT count(*) FROM devices WHERE account_key=? AND revoked=0 AND credential_tag=?",
                                (profile["account_id"], profile["credential_tag"])).fetchone()[0]
-            if count >= 30:
-                return error("Device limit reached. Deactivate an unused laptop first.", 409)
+            if count >= 2:
+                return error("Two-computer limit reached. Contact the administrator to release an unused device.", 409)
             db.execute("INSERT INTO devices VALUES (?,?,?,?,?,?,?,?,0)",
                        (device_id, hash_text(token), profile["account_id"], profile["username"],
                         profile["credential_tag"], device_name, now, now))
+            audit(db,"iowo-activated",device_id)
         return jsonify(ok=True, token=token, device_id=device_id, profile=profile_public(profile))
+
+    @api.post("/activate-code")
+    def activate_code():
+        body=request.get_json()
+        code, name, binding, nonce=(body.get(k,"") for k in ("code","device_name","binding","nonce"))
+        if not all(isinstance(v,str) for v in (code,name,binding,nonce)):
+            return error("Invalid activation fields.",400)
+        code=code.strip().upper().replace("-","")
+        name=name.strip()
+        if not re.fullmatch(r"IOWO[A-F0-9]{40}",code) or not name or len(name)>100 or not re.fullmatch(r"[a-f0-9]{64}",binding) or not re.fullmatch(r"[a-f0-9]{32}",nonce):
+            return error("Enter a valid activation code.",400)
+        digest=hash_text(code)
+        if not rate_limit("code:"+digest):
+            return error("Too many attempts. Try again later.",429)
+        now=int(time.time())
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM activation_codes WHERE code_hash=? AND cancelled=0",(digest,)).fetchone()
+            if not row:
+                return error("Invalid or cancelled activation code.",401)
+            account_key=row["account_key"]
+            external=db.execute("SELECT * FROM external_accounts WHERE account_key=?",(account_key,)).fetchone()
+            if not external:
+                return error("External account unavailable.",409)
+            # A lost response can be retried only with the original random nonce and device binding.
+            token=base64.urlsafe_b64encode(hmac.new(secret(),("studio-code-v1:"+digest+":"+nonce+":"+binding).encode(),hashlib.sha256).digest()).decode().rstrip("=")
+            if row["redeemed"] is not None:
+                device=db.execute("SELECT d.*,l.expires,l.binding FROM devices d JOIN external_licenses l ON l.device_id=d.device_id WHERE d.device_id=?",(row["device_id"],)).fetchone()
+                if not device or device["revoked"] or device["expires"]<=now or row["activation_nonce"]!=nonce or device["binding"]!=binding or not hmac.compare_digest(device["token_hash"],hash_text(token)):
+                    return error("This activation code has already been used.",409)
+                device_id,expires,issued=device["device_id"],device["expires"],device["created"]
+            else:
+                device_id=secrets.token_hex(16)
+                old=db.execute("SELECT MAX(l.expires) FROM external_licenses l JOIN devices d ON d.device_id=l.device_id WHERE l.account_key=? AND d.revoked=0 AND l.binding=?",(account_key,binding)).fetchone()[0]
+                expires=add_months(max(now,old or 0),row["months"])
+                issued=now
+                # One external workspace has one current online device. Renewal preserves its account ID.
+                db.execute("UPDATE devices SET revoked=1 WHERE account_key=?",(account_key,))
+                db.execute("INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,0)",(device_id,hash_text(token),account_key,account_key,"external-v1",name,now,now))
+                db.execute("INSERT INTO external_licenses VALUES(?,?,?,?)",(device_id,account_key,expires,binding))
+                db.execute("UPDATE activation_codes SET redeemed=?,device_id=?,activation_nonce=? WHERE code_id=?",(now,device_id,nonce,row["code_id"]))
+                audit(db,"external-activated",device_id)
+            license_data=sign_license(db,account_key,device_id,binding,expires,issued)
+        return jsonify(ok=True,token=token,device_id=device_id,profile=profile_public(external_profile(external)),license=license_data)
 
     @api.post("/status")
     def status():
@@ -314,5 +425,58 @@ def register_media_studio_routes(app, owner):
             return error("Release metadata unavailable.",503)
         return jsonify(ok=True,release=release)
 
+    # Owner-only web administration. Existing website owner and CSRF guards are reused.
+    def license_admin():
+        owner._require_website_owner(write=request.method=="POST")
+        if not session.get("website_activity_csrf"):
+            session["website_activity_csrf"]=secrets.token_urlsafe(32)
+        generated=None
+        with database() as db:
+            if request.method=="POST":
+                db.execute("BEGIN IMMEDIATE")
+                action=request.form.get("action")
+                subject=request.form.get("subject","")
+                if action=="generate":
+                    months=request.form.get("months")
+                    if months not in ("1","12"):
+                        abort(400)
+                    if subject:
+                        if not db.execute("SELECT 1 FROM external_accounts WHERE account_key=?",(subject,)).fetchone():
+                            abort(404)
+                        account_key=subject
+                    else:
+                        name=request.form.get("church","").strip()
+                        if not name or len(name)>150:
+                            abort(400)
+                        account_key="ext_"+secrets.token_hex(16)
+                        db.execute("INSERT INTO external_accounts VALUES(?,?,?)",(account_key,name,int(time.time())))
+                    raw=secrets.token_hex(20).upper()
+                    generated="IOWO-"+"-".join(raw[i:i+5] for i in range(0,len(raw),5))
+                    code_id=secrets.token_hex(16)
+                    db.execute("INSERT INTO activation_codes(code_id,code_hash,account_key,months,created) VALUES(?,?,?,?,?)",
+                               (code_id,hash_text("IOWO"+raw),account_key,int(months),int(time.time())))
+                    audit(db,"code-created",code_id)
+                elif action=="cancel":
+                    db.execute("UPDATE activation_codes SET cancelled=1 WHERE code_id=? AND redeemed IS NULL",(subject,))
+                    audit(db,"code-cancelled",subject[:80])
+                elif action=="revoke":
+                    db.execute("UPDATE devices SET revoked=1 WHERE device_id=?",(subject,))
+                    audit(db,"device-revoked",subject[:80])
+                else:
+                    abort(400)
+            devices=db.execute("SELECT d.device_id,d.username,d.device_name,d.created,d.last_used,d.revoked,d.account_key,a.church_name,l.expires FROM devices d LEFT JOIN external_licenses l ON d.device_id=l.device_id LEFT JOIN external_accounts a ON a.account_key=d.account_key ORDER BY d.created DESC").fetchall()
+            accounts=db.execute("SELECT * FROM external_accounts ORDER BY church_name").fetchall()
+            codes=db.execute("SELECT c.code_id,c.months,c.created,c.redeemed,c.cancelled,a.church_name FROM activation_codes c JOIN external_accounts a ON a.account_key=c.account_key ORDER BY c.created DESC LIMIT 500").fetchall()
+            history=db.execute("SELECT action,subject,created FROM license_audit ORDER BY id DESC LIMIT 100").fetchall()
+        if request.method=="POST" and generated is None:
+            return redirect(url_for("media_studio_licenses"))
+        response=make_response(render_template("media_studio_licenses.html",devices=devices,accounts=accounts,codes=codes,history=history,
+            generated=generated,csrf=session["website_activity_csrf"],now=int(time.time()),
+            datefmt=lambda value: datetime.fromtimestamp(value,timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if value else "—"))
+        response.headers["Cache-Control"]="private, no-store"
+        response.headers["X-Robots-Tag"]="noindex, nofollow"
+        return response
+
+    app.add_url_rule("/ao-tool/media-studio/licenses","media_studio_licenses",license_admin,methods=["GET","POST"])
     app.register_blueprint(api)
 
