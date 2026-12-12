@@ -129,6 +129,8 @@ def install_import(manifest_raw, master_raw, path=None):
         db.executemany("INSERT INTO media_songs VALUES (?,?,?,?,?,?,?,?,?)", rows)
         from media_studio_admin import restore_overrides
         restore_overrides(db)
+        from media_studio_dedup import suppress_archived
+        suppress_archived(db)
         db.execute("INSERT OR REPLACE INTO media_import VALUES (1,?,?,?,0)",
                    (release, digest, datetime.now(timezone.utc).isoformat()))
         total = db.execute("SELECT count(*) FROM media_songs").fetchone()[0]
