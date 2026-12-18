@@ -2293,13 +2293,41 @@
         return "paragraph";
     }
     function notesPlainBlocks(text,type=null){return String(text).split(/\n\s*\n|\n/).map(line=>({type:type||notesDetectType(line),runs:[{text:line}]}));}
+    let notesColorContext;
+    const notesOfficeColors={
+        black:"#000000",white:"#ffffff",yellow:"#ffff00",lime:"#00ff00",
+        green:"#008000",aqua:"#00ffff",cyan:"#00ffff",magenta:"#ff00ff",
+        fuchsia:"#ff00ff",red:"#ff0000",blue:"#0000ff",navy:"#000080",
+        teal:"#008080",purple:"#800080",olive:"#808000",maroon:"#800000",
+        gray:"#808080",grey:"#808080",silver:"#c0c0c0"
+    };
     function notesColor(value){
-        if(!value||value==="transparent")return null;
-        if(/^#[a-f0-9]{6}$/i.test(value))return value;
-        const rgb=value.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-        return rgb?"#"+rgb.slice(1).map(v=>Number(v).toString(16).padStart(2,"0")).join(""):null;
+        value=String(value||"").trim().replace(/\s*!important\s*$/i,"").toLowerCase();
+        if(/^#[a-f0-9]{6}$/.test(value))return value;
+        if(/^#[a-f0-9]{3}$/.test(value))return "#"+[...value.slice(1)].map(v=>v+v).join("");
+        if(Object.prototype.hasOwnProperty.call(notesOfficeColors,value))return notesOfficeColors[value];
+        if(!value||["transparent","none","auto","currentcolor","inherit","initial","unset","revert","revert-layer"].includes(value))return null;
+        // Word uses named colors (yellow, lime, aqua, etc.) and short hex.
+        // Normalize through the browser's color parser, never by applying
+        // arbitrary clipboard CSS to the live document.
+        notesColorContext??=document.createElement("canvas").getContext("2d");
+        if(!notesColorContext)return null;
+        const ctx=notesColorContext;
+        ctx.fillStyle="#010203";ctx.fillStyle=value;const parsed=ctx.fillStyle;
+        ctx.fillStyle="#040506";ctx.fillStyle=value;
+        if(ctx.fillStyle!==parsed)return null; // Invalid color, not black.
+        if(/^#[a-f0-9]{6}$/i.test(parsed))return parsed.toLowerCase();
+        const rgb=parsed.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
+        if(!rgb||(rgb[4]!==undefined&&Number(rgb[4])===0))return null;
+        return "#"+rgb.slice(1,4).map(v=>Number(v).toString(16).padStart(2,"0")).join("");
     }
-    function notesRuns(container){
+    function notesHighlight(item){
+        // CSSOM discards Office's proprietary property, so read only this
+        // specific declaration from the original (inert) style attribute.
+        const office=[...(item.getAttribute("style")||"").matchAll(/(?:^|;)\s*mso-highlight\s*:\s*([^;]+)/gi)].at(-1);
+        return notesColor(office?.[1])||notesColor(item.style.backgroundColor);
+    }
+    function notesRuns(container,includeContainer=false){
         const runs=[];
         function walk(item,inherited={}){
             if(item.nodeType===Node.TEXT_NODE){if(item.textContent)runs.push({...inherited,text:item.textContent});return;}
@@ -2314,7 +2342,7 @@
             if(css.fontWeight)style.bold=css.fontWeight==="bold"||Number(css.fontWeight)>=600;
             if(css.fontStyle)style.italic=css.fontStyle==="italic";
             if(css.textDecoration)style.underline=css.textDecoration.includes("underline");
-            const color=notesColor(css.color||item.getAttribute("color")),highlight=notesColor(css.backgroundColor);
+            const color=notesColor(css.color||item.getAttribute("color")),highlight=notesHighlight(item);
             if(color)style.color=color;if(highlight)style.highlight=highlight;
             if(css.fontSize)style.font_size=parseFloat(css.fontSize)*(css.fontSize.endsWith("px")?.75:1);
             const family=(css.fontFamily||item.getAttribute("face")||"").split(",")[0].trim().replace(/^["']|["']$/g,"");
@@ -2322,7 +2350,8 @@
             if(item.tagName==="BR"){runs.push({...style,text:"\n"});return;}
             for(const child of item.childNodes)walk(child,style);
         }
-        for(const child of container.childNodes)walk(child);
+        if(includeContainer)walk(container);
+        else for(const child of container.childNodes)walk(child);
         return runs;
     }
     function notesBlocksFromDOM(container){
@@ -2336,7 +2365,7 @@
                 for(const item of child.childNodes)collect(item);return;
             }
             const text=child.textContent||"";
-            blocks.push({type:child.dataset.notesType||notesDetectType(text),runs:notesRuns(child),
+            blocks.push({type:child.dataset.notesType||notesDetectType(text),runs:notesRuns(child,true),
                 ...(child.style.paddingLeft?{indent:parseFloat(child.style.paddingLeft)}:{}),
                 ...(child.style.marginBottom?{space_after:parseFloat(child.style.marginBottom)}:{}),
                 ...(child.style.textAlign?{align:child.style.textAlign}:{}),
@@ -2868,15 +2897,18 @@
         event.preventDefault();if(!notesTyping)return;
         const text=event.clipboardData?.getData("text/plain")||"";
         notesRememberUndo();
-        // Mobile and tablet retain their existing paste and editing behavior.
-        if(!notesDesktop){document.execCommand("insertText",false,text);notesMarkChanged();return;}
         const html=event.clipboardData?.getData("text/html")||"";
-        const hasMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(text);
         let blocks=html?notesClipboardHTML(html):[];
+        const hasHighlights=blocks.some(block=>block.runs.some(run=>run.highlight));
+        // Keep the existing mobile typing workflow for unformatted paste.
+        // Only use the sanitized rich path on touch devices when the clipboard
+        // actually contains highlights.
+        if(!notesDesktop&&!hasHighlights){document.execCommand("insertText",false,text);notesMarkChanged();return;}
+        const hasMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(text);
         const rich=blocks.some(block=>block.type==="heading"||block.runs.some(run=>run.bold||run.italic||run.underline||run.color||run.highlight||run.font_size));
         const visibleHTML=blocks.map(block=>block.runs.map(run=>run.text).join("")).join("\n");
         const literalMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(visibleHTML);
-        if(hasMarkdown&&(!rich||literalMarkdown))blocks=notesClipboardMarkdown(text);
+        if(hasMarkdown&&!hasHighlights&&(!rich||literalMarkdown))blocks=notesClipboardMarkdown(text);
         if(blocks.length){
             const safe=document.createElement("div");
             safe.append(...blocks.map(notesBlockDOM));
