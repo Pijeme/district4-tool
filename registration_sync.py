@@ -137,9 +137,11 @@ def validate_record(record, event_key, *, strict_status=True):
     clean.update(key=record['key'], event_key=event_key, created_at=timestamp(record.get('created_at')))
     if datetime.fromisoformat(clean['created_at']) > datetime.now(timezone.utc) + timedelta(minutes=10):
         raise ValueError('Creation time is in the future. Check the laptop clock.')
+    district_overseer = clean['area'] == 'District 4' and clean['church'] == 'District Overseer'
+    optional_fields = {'contact', 'address', 'pastor'} if district_overseer else {'contact'}
     for field, limit in TEXT_LIMITS.items():
         value = clean[field]
-        if not isinstance(value, str) or len(value) > limit or (field != 'contact' and not value.strip()):
+        if not isinstance(value, str) or len(value) > limit or (field not in optional_fields and not value.strip()):
             raise ValueError('Invalid ' + field + '.')
     if clean['area'].strip().isdigit() and int(clean['area'].strip()) == 0:
         raise ValueError('Area 0 is not a registration area.')

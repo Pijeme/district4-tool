@@ -3,6 +3,9 @@
   const $ = id => document.getElementById(id);
   const shell = document.querySelector('.event-shell');
   if (!shell) return;
+  const isDistrictArea = area => area === 'District 4';
+  const areaLabel = area => isDistrictArea(area) ? area : 'Area '+area;
+  const areaOptionLabel = area => isDistrictArea(area) ? 'District Overseer' : areaLabel(area);
   document.body.classList.add('event-page');
   const openingCountdown=$('eventOpeningCountdown');
   if(openingCountdown) {
@@ -116,7 +119,7 @@
     const manual = $('eventManualChurch'), address = $('eventAddress'), pastor = $('eventPastor');
     area.value = area.dataset.selected;
     function fillDetails() {
-      if (newChurch.checked) return;
+      if (isDistrictArea(area.value) || newChurch.checked) return;
       const selected = churches.find(c => c.key === church.value);
       address.value = selected?.address || '';
       pastor.value = selected?.pastor || '';
@@ -125,27 +128,35 @@
     function fillChurches(initial = false) {
       church.replaceChildren(new Option('Choose church', ''));
       churches.filter(c => c.area === area.value).forEach(c => {
-        const option = new Option(c.role === 'area_overseer' ? 'Area Overseer' : c.church_id + ' · ' + c.pastor, c.key);
+        const option = new Option(['area_overseer','district_overseer'].includes(c.role) ? c.church_id : c.church_id + ' · ' + c.pastor, c.key);
         option.selected = initial && c.church_id === church.dataset.name && c.address === church.dataset.address && c.pastor === church.dataset.pastor;
         church.add(option);
       });
       fillDetails();
     }
     function mode() {
-      const isNew = newChurch.checked;
-      $('eventChurchSelectLabel').hidden = isNew;
-      church.disabled = isNew;
-      church.required = !isNew;
+      const district = isDistrictArea(area.value);
+      const isNew = !district && newChurch.checked;
+      $('eventDistrictDesignation').hidden = !district;
+      $('eventMinisterLabel').hidden = registration.elements.minister.disabled = district;
+      $('eventNewChurchLabel').hidden = newChurch.disabled = district;
+      $('eventAddressLabel').hidden = $('eventPastorLabel').hidden = district;
+      $('eventChurchSelectLabel').hidden = district || isNew;
+      church.disabled = district || isNew;
+      church.required = !district && !isNew;
       $('eventManualChurchLabel').hidden = !isNew;
       manual.disabled = !isNew;
       manual.required = isNew;
+      address.disabled = pastor.disabled = district;
       address.readOnly = pastor.readOnly = !isNew;
       address.required = pastor.required = isNew;
+      $('eventChurchHelp').textContent = (district ? '' : 'Choose your area and church to fill the address and pastor automatically. ') +
+        'Your details are saved before the camera step. A live camera photo is required to finish registration.';
       fillDetails();
     }
     fillChurches(true);
     mode();
-    area.addEventListener('change', () => fillChurches());
+    area.addEventListener('change', () => { fillChurches(); mode(); });
     church.addEventListener('change', fillDetails);
     newChurch.addEventListener('change', mode);
     let busy = false;
@@ -429,13 +440,14 @@
         const area = areas.get(row.dataset.area);
         area.registered++; if (processed(row)) area.completed++;
       });
-      const highest = Math.max(0,...[...areas.values()].map(area=>area.completed));
-      const leaders = [...areas].filter(([,area])=>highest && area.completed===highest).map(([area])=>'Area '+area);
+      const rankedAreas = [...areas].filter(([name])=>!isDistrictArea(name));
+      const highest = Math.max(0,...rankedAreas.map(([,area])=>area.completed));
+      const leaders = rankedAreas.filter(([,area])=>highest && area.completed===highest).map(([area])=>areaLabel(area));
       $('eventLeadingArea').textContent = highest ? leaders.join(', ')+' ('+highest+')' : 'No completed delegates yet';
       $('eventAreaSummaryRows').replaceChildren();
       [...areas].sort(([a],[b])=>collator.compare(a,b)).forEach(([name,area])=>{
         const tr = document.createElement('tr');
-        ['Area '+name,area.registered,area.completed].forEach(value=>{const td=document.createElement('td');td.textContent=value;tr.append(td);});
+        [isDistrictArea(name)?'District 4 (District Overseer)':areaLabel(name),area.registered,area.completed].forEach(value=>{const td=document.createElement('td');td.textContent=value;tr.append(td);});
         $('eventAreaSummaryRows').append(tr);
       });
     }
@@ -502,7 +514,7 @@
       const areas=[...new Set(rows.map(row=>row.dataset.area))];
       if(selected && !areas.includes(selected)) areas.push(selected);
       areas.sort(collator.compare);
-      select.replaceChildren(new Option('All areas',''),...areas.map(area=>new Option('Area '+area,area)));
+      select.replaceChildren(new Option('All areas',''),...areas.map(area=>new Option(areaOptionLabel(area),area)));
       select.value=selected;
       if(admin) pendingDeletions(data.pending_deletions);
       filter();
@@ -609,7 +621,7 @@
         const card = document.createElement('article');card.className='event-cleanup-record';card.dataset.key=record.key;
         const title=document.createElement('h3');title.textContent=record.name;card.append(title);
         const meta=document.createElement('p');meta.className='event-help';
-        meta.textContent=[record.number?'#'+record.number:'Unfinished registration',record.area?'Area '+record.area:'',record.church,record.event_name+' (event '+record.event_id+')'].filter(Boolean).join(' · ');card.append(meta);
+        meta.textContent=[record.number?'#'+record.number:'Unfinished registration',record.area?areaLabel(record.area):'',record.church,record.event_name+' (event '+record.event_id+')'].filter(Boolean).join(' · ');card.append(meta);
         if(record.deleted_at) {const date=document.createElement('p');date.className='event-help';date.textContent='Deleted '+new Date(record.deleted_at).toLocaleString();card.append(date);}
         if(record.error) {const detail=document.createElement('details'),summary=document.createElement('summary'),message=document.createElement('p');summary.textContent='Last backup error';message.textContent=record.error;detail.append(summary,message);card.append(detail);}
         const actions=document.createElement('div');actions.className='event-actions';
@@ -848,7 +860,7 @@
         const label=document.createElement('label');label.className='event-print-result';label.dataset.key=item.key;
         const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=item.confirmed;checkbox.disabled=item.confirmed;
         const content=document.createElement('span'),name=document.createElement('strong'),details=document.createElement('small'),state=document.createElement('small');
-        name.textContent='#'+item.number+' · '+item.name;details.textContent='Area '+item.area+' · '+item.church;state.dataset.printState='';state.textContent=item.confirmed?'Already marked as physically printed.':'Confirm only if this physical ID printed successfully.';
+        name.textContent='#'+item.number+' · '+item.name;details.textContent=areaLabel(item.area)+' · '+item.church;state.dataset.printState='';state.textContent=item.confirmed?'Already marked as physically printed.':'Confirm only if this physical ID printed successfully.';
         content.append(name,details,state);label.append(checkbox,content);resultList.append(label);
         if(item.confirmed) printSelection.delete(item.key);
       });

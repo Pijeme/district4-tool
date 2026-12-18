@@ -7635,6 +7635,15 @@ def ccm_verify(key):
 EVENT_HEADERS = ['Name', 'Bday', 'Contact #', 'Area', 'Church Name', 'Church Address',
                  'Pastor', 'Date created', 'Paid', 'Print', 'Release', 'Event']
 EVENT_TYPES = ('District Convention', 'Youth Convention')
+EVENT_DISTRICT_AREA = 'District 4'
+EVENT_DISTRICT_DESIGNATION = 'District Overseer'
+
+
+@app.template_filter('event_area_label')
+def event_area_label(area):
+    """Keep the district-wide designation distinct from numbered areas."""
+    return area if area == EVENT_DISTRICT_AREA else 'Area '+area
+
 EVENT_PRINT_WIDTH_MM, EVENT_PRINT_HEIGHT_MM = 100, 148
 EVENT_HARVEST_THEME = 'The Urgent Call For The Great Harvest'
 EVENT_HARVEST_SCRIPTURE = 'Matt. 9:35–38'
@@ -8394,11 +8403,11 @@ def event_render_id(event, attendee=None, photo=None, background=None, temporary
     attendee = attendee or {'name':'SAMPLE ATTENDEE','area':'4','church':'Sample Church','key':'0'*32}
     if ready_made:
         text(attendee['name'],(130,940,870,1018),62,25,2,color='white',glow=False)
-        text('AREA '+attendee['area'],(380,1025,620,1067),37,22,1,color='#740b12',glow=False)
+        text(event_area_label(attendee['area']).upper(),(380,1025,620,1067),37,22,1,color='#740b12',glow=False)
         text(attendee['church'],(125,1069,875,1121),42,20,2,color='white',glow=False)
     else:
         text(attendee['name'],(45,1055,955,1140),65,25,2)
-        text('Area '+attendee['area'],(180,1152,820,1197),37,22,1)
+        text(event_area_label(attendee['area']),(180,1152,820,1197),37,22,1)
         text(attendee['church'],(80,1204,920,1270),39,22,2)
     if not review:
         qr = QRCode(None,QRErrorCorrectLevel.M)
@@ -8526,7 +8535,7 @@ def event_form_config():
 def event_directory():
     # A missing church name must use New church; never print an address as its name.
     areas = [r[0] for r in get_db().execute("SELECT DISTINCT TRIM(age) FROM sheet_accounts_cache WHERE TRIM(COALESCE(age,''))<>''")]
-    areas = sorted((area for area in areas if not (area.isdigit() and int(area)==0)),
+    areas = sorted((area for area in areas if area != EVENT_DISTRICT_AREA and not (area.isdigit() and int(area)==0)),
                    key=lambda v:(not v.isdigit(),int(v) if v.isdigit() else v.casefold()))
     overseers = {}
     for row in get_db().execute("""SELECT name,TRIM(age) area,church_address FROM sheet_accounts_cache
@@ -8538,11 +8547,14 @@ def event_directory():
         churches.append(dict(key='area-overseer:'+area,area=area,church_id='Area Overseer',role='area_overseer',
                              address=(leader['church_address'] or '') if leader else '',pastor=(leader['name'] or '') if leader else ''))
     churches.extend(church for church in ccm_churches() if church['church_id'].strip() and church['area'] in areas)
-    return churches, areas
+    churches.insert(0, dict(key='district-overseer', area=EVENT_DISTRICT_AREA,
+                            church_id=EVENT_DISTRICT_DESIGNATION, role='district_overseer',
+                            address='', pastor=''))
+    return churches, [EVENT_DISTRICT_AREA, *areas]
 
 
 def event_registration_name(name, area, church, minister=False):
-    """Use one Ptr. title for declared ministers and matching pastor/overseer Accounts."""
+    """Use one Rev. title for the DO, or Ptr. for other declared/known ministers."""
     def without_title(value):
         return re.sub(r'^(?:(?:ptr\.|rev\.)\s*|(?:ptr|pastor|rev|reverend)\s+)+','', ' '.join(value.split()),flags=re.I).strip()
 
@@ -8550,6 +8562,11 @@ def event_registration_name(name, area, church, minister=False):
     base = without_title(name)
     if not base:
         raise ValueError('Enter your full name after the title.')
+    if area == EVENT_DISTRICT_AREA and church == EVENT_DISTRICT_DESIGNATION:
+        result = 'Rev. '+base
+        if len(result)>150:
+            raise ValueError('Your full name, including Rev., must be at most 150 characters.')
+        return result
     has_title = base != name
     known_minister = any(without_title(row['name'] or '').casefold()==base.casefold()
                          and (row['sex'] or '').strip().casefold()==church.casefold()
@@ -8774,7 +8791,12 @@ def event_details():
             raise ValueError('Choose an area from the district records.')
         new = request.form.get('new_church')=='1'
         area_overseer = False
-        if new:
+        if area == EVENT_DISTRICT_AREA:
+            # The DO represents the district, not a local church. Ignore stale
+            # or crafted church fields and preserve the normal payment process.
+            church,address,pastor = EVENT_DISTRICT_DESIGNATION,'',''
+            new = False
+        elif new:
             church,address,pastor = field('church',200),field('address',300),field('pastor',150)
         else:
             selected = next((c for c in churches if c['key']==request.form.get('church_key') and c['area']==area),None)

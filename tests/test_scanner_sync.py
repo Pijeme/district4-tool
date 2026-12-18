@@ -180,6 +180,53 @@ class ScannerSyncTests(unittest.TestCase):
         return self.client.post('/event-registration/admin/' + suffix,
             data=data or {}, headers={'X-CSRF-Token': 'event-test-csrf'})
 
+    def test_district_overseer_registration_uses_rev_and_no_church_fields(self):
+        self.unlock_event_admin()
+        key = 'e' * 32
+        district = appmod.EVENT_DISTRICT_AREA
+        with self.client.session_transaction() as state:
+            state['event_form_key'] = key
+        form = dict(event_id='1',event_key=EVENT,form_key=key,
+                    name='Ptr. Rev. Test Overseer',birthday='1970-01-01',
+                    area=district,minister='1',new_church='1',church='Ignore this')
+        with patch.object(appmod,'event_directory',return_value=([],[district,'7'])), \
+             patch.object(appmod,'event_render_id',return_value=b'') as render:
+            response = self.client.post('/event-registration/details',data=form,
+                                        headers={'X-CSRF-Token':'event-test-csrf'})
+        self.assertEqual(response.status_code,200,response.get_json())
+        self.assertEqual(response.get_json()['redirect'],'/event-registration/photo/'+key)
+        self.assertEqual(render.call_args.args[1]['name'],'Rev. Test Overseer')
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute('SELECT name,area,church,address,pastor,new_church,paid,complete FROM event_attendees WHERE key=?',(key,)).fetchone()
+        self.assertEqual(row,('Rev. Test Overseer','District 4','District Overseer','','',0,0,0))
+        self.assertEqual(appmod.event_area_label(district),'District 4')
+        self.assertEqual(appmod.event_area_label('7'),'Area 7')
+
+    def test_district_overseer_directory_preserves_regular_areas_and_titles(self):
+        with appmod.app.app_context():
+            db = appmod.get_db()
+            db.execute('CREATE TABLE IF NOT EXISTS sheet_accounts_cache (name TEXT,age TEXT,sex TEXT,church_address TEXT,position TEXT,sheet_row INTEGER)')
+            db.execute("INSERT INTO sheet_accounts_cache(name,age,sex,church_address,position,sheet_row) VALUES ('Test AO','7','Test Church','Address','Area Overseer',1)")
+            db.execute("INSERT INTO sheet_accounts_cache(name,age,sex,church_address,position,sheet_row) VALUES ('DO','0','','','District Overseer',2)")
+            with patch.object(appmod,'ccm_churches',return_value=[]):
+                churches,areas = appmod.event_directory()
+            self.assertEqual(areas,['District 4','7'])
+            self.assertEqual([(c['church_id'],c['role']) for c in churches],
+                             [('District Overseer','district_overseer'),('Area Overseer','area_overseer')])
+            self.assertEqual(appmod.event_registration_name('Rev. Test AO','7','Area Overseer',True),'Ptr. Test AO')
+            self.assertEqual(appmod.event_registration_name('Test Delegate','7','Test Church'),'Test Delegate')
+            self.assertEqual(appmod.event_registration_name('Rev. Rev. Test DO','District 4','District Overseer'),'Rev. Test DO')
+
+    def test_district_overseer_offline_sync_allows_blank_church_fields_only_for_do(self):
+        from registration_sync import validate_record
+        record = dict(key='e'*32,event_key=EVENT,created_at=NOW,
+                      name='Rev. Test Overseer',birthday='1970-01-01',contact='',
+                      area='District 4',church='District Overseer',address='',pastor='',
+                      new_church=0,photo='f'*64+'.png',paid=0,physical_printed=0,released=0)
+        self.assertEqual(validate_record(record,EVENT)['pastor'],'')
+        with self.assertRaisesRegex(ValueError,'Invalid address'):
+            validate_record(dict(record,area='7',church='Test Church'),EVENT)
+
     def test_public_registration_progress_is_private_read_only_and_change_driven(self):
         url = '/event-registration/progress?list=1'
         with patch.object(appmod, 'event_tables', side_effect=AssertionError('Poll attempted schema writes')):
