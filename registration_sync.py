@@ -29,6 +29,31 @@ EVENT_FIELDS = ('key', 'name', 'kind', 'start_date', 'end_date', 'theme', 'scrip
                 'background', 'id_design', 'active', 'created_at', 'updated_at', 'deleted_at')
 TEXT_LIMITS = {'name': 150, 'contact': 60, 'area': 30, 'church': 200,
                'address': 300, 'pastor': 150}
+DISTRICT_OVERSEER_NOT_APPLICABLE = 'Not applicable'
+
+
+def district_overseer(record):
+    return record.get('area') == 'District 4' and record.get('church') == 'District Overseer'
+
+
+def offline_v1_fields(record):
+    """Existing laptops require nonempty address/pastor text in protocol v1."""
+    result = dict(record)
+    if district_overseer(result):
+        for field in ('address', 'pastor'):
+            if not result.get(field, '').strip():
+                result[field] = DISTRICT_OVERSEER_NOT_APPLICABLE
+    return result
+
+
+def stored_fields(record):
+    """Keep the compatibility marker out of website storage and reports."""
+    result = dict(record)
+    if district_overseer(result):
+        for field in ('address', 'pastor'):
+            if result.get(field) == DISTRICT_OVERSEER_NOT_APPLICABLE:
+                result[field] = ''
+    return result
 
 
 def now():
@@ -125,7 +150,7 @@ def serialize(db, row, event_key=None):
     origin = db.execute('SELECT client_key FROM registration_sync_origins WHERE ticket_key=?',
                         (person['key'],)).fetchone()
     result['origin'] = 'offline' if origin else 'online'
-    return result
+    return offline_v1_fields(result)
 
 
 def validate_record(record, event_key, *, strict_status=True):
@@ -137,8 +162,7 @@ def validate_record(record, event_key, *, strict_status=True):
     clean.update(key=record['key'], event_key=event_key, created_at=timestamp(record.get('created_at')))
     if datetime.fromisoformat(clean['created_at']) > datetime.now(timezone.utc) + timedelta(minutes=10):
         raise ValueError('Creation time is in the future. Check the laptop clock.')
-    district_overseer = clean['area'] == 'District 4' and clean['church'] == 'District Overseer'
-    optional_fields = {'contact', 'address', 'pastor'} if district_overseer else {'contact'}
+    optional_fields = {'contact', 'address', 'pastor'} if district_overseer(clean) else {'contact'}
     for field, limit in TEXT_LIMITS.items():
         value = clean[field]
         if not isinstance(value, str) or len(value) > limit or (field not in optional_fields and not value.strip()):
@@ -158,7 +182,7 @@ def validate_record(record, event_key, *, strict_status=True):
     clean['deleted_at'] = timestamp(clean['deleted_at']) if clean['deleted_at'] else ''
     if strict_status and clean['released'] and not (clean['paid'] and clean['physical_printed']):
         raise ValueError('Release requires payment and confirmed physical printing.')
-    return clean
+    return offline_v1_fields(clean)
 
 
 def register_registration_sync(app, *, get_db, ensure_events, asset_path, asset_write,
@@ -283,6 +307,11 @@ def register_registration_sync(app, *, get_db, ensure_events, asset_path, asset_
                 return jsonify(ok=False, code='EVENT_UNAVAILABLE', error='The event is unavailable; local records were not deleted.'), 409
             rows = db.execute('SELECT * FROM event_attendees WHERE event_id=? AND complete=1 ORDER BY created_at,key', (event['id'],)).fetchall()
             churches, areas = directory()
+            # Older offline software treats every directory item as a church or
+            # Area Overseer. Do not expose a designation it cannot register.
+            # Completed District Overseer records are still transferred normally.
+            churches = [church for church in churches if church.get('role') != 'district_overseer']
+            areas = [area for area in areas if area != 'District 4']
             tombstones = [dict(row) for row in db.execute('SELECT * FROM registration_sync_tombstones WHERE event_key=?', (event_key,))]
             result = dict(ok=True, protocol=1, event={field: event[field] for field in EVENT_FIELDS},
                           records=[serialize(db, row, event_key) for row in rows], tombstones=tombstones,
@@ -383,6 +412,7 @@ def register_registration_sync(app, *, get_db, ensure_events, asset_path, asset_
                 if validate_print:
                     validate_print(dict(event), merged)
                 instant = now()
+                storage = stored_fields(merged)
                 if merged['deleted_at']:
                     if row:
                         queued = dict(row)
@@ -397,7 +427,7 @@ def register_registration_sync(app, *, get_db, ensure_events, asset_path, asset_
                         db.execute('''UPDATE event_attendees SET name=?,birthday=?,contact=?,area=?,church=?,address=?,pastor=?,
                             new_church=?,photo=?,paid=?,physical_printed=?,released=?,deleted_at=?,printed=?,
                             revision=revision+1,updated_at=? WHERE key=?''',
-                            tuple(merged[field] for field in EDIT_FIELDS)+(merged['physical_printed'], instant, local['key']))
+                            tuple(storage[field] for field in EDIT_FIELDS)+(merged['physical_printed'], instant, local['key']))
                     acknowledged = serialize(db, db.execute('SELECT * FROM event_attendees WHERE key=?', (local['key'],)).fetchone(), event_key)
                     action = 'update' if changes else 'unchanged'
                 else:
@@ -408,7 +438,7 @@ def register_registration_sync(app, *, get_db, ensure_events, asset_path, asset_
                     db.execute('''INSERT INTO event_attendees(key,event_id,number,name,birthday,contact,area,church,address,pastor,
                         new_church,created_at,updated_at,photo,complete,paid,printed,physical_printed,released)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)''',
-                        (local['key'], event['id'], number)+tuple(merged[field] for field in
+                        (local['key'], event['id'], number)+tuple(storage[field] for field in
                         ('name','birthday','contact','area','church','address','pastor','new_church'))+
                         (merged['created_at'],instant,merged['photo'],merged['paid'],merged['physical_printed'],merged['physical_printed'],merged['released']))
                     db.execute('INSERT INTO registration_sync_origins VALUES (?,?,?)', (local['key'], g.registration_client, instant))

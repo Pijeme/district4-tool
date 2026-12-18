@@ -218,14 +218,65 @@ class ScannerSyncTests(unittest.TestCase):
             self.assertEqual(appmod.event_registration_name('Rev. Rev. Test DO','District 4','District Overseer'),'Rev. Test DO')
 
     def test_district_overseer_offline_sync_allows_blank_church_fields_only_for_do(self):
-        from registration_sync import validate_record
+        from registration_sync import validate_record, stored_fields
         record = dict(key='e'*32,event_key=EVENT,created_at=NOW,
                       name='Rev. Test Overseer',birthday='1970-01-01',contact='',
                       area='District 4',church='District Overseer',address='',pastor='',
                       new_church=0,photo='f'*64+'.png',paid=0,physical_printed=0,released=0)
-        self.assertEqual(validate_record(record,EVENT)['pastor'],'')
+        clean = validate_record(record,EVENT)
+        self.assertEqual((clean['address'],clean['pastor']),('Not applicable','Not applicable'))
+        self.assertEqual((stored_fields(clean)['address'],stored_fields(clean)['pastor']),('',''))
         with self.assertRaisesRegex(ValueError,'Invalid address'):
             validate_record(dict(record,area='7',church='Test Church'),EVENT)
+
+    def test_district_overseer_legacy_laptop_download_and_upload(self):
+        import hashlib
+        import io
+        from PIL import Image
+        from registration_sync import initialize, digest, TEXT_LIMITS, validate_record
+        self.unlock_event_admin()
+        laptop, token = 'd'*32, 'e'*64
+        headers = {'X-IOWO-Laptop-ID':laptop,'Authorization':'Bearer '+token}
+        prefix = '/event-registration/api/offline/v1/events/'+EVENT
+        image = io.BytesIO()
+        Image.new('RGB',(60,80),'white').save(image,'PNG')
+        with appmod.app.app_context():
+            db = appmod.get_db()
+            initialize(db)
+            db.execute('INSERT INTO registration_sync_clients VALUES (?,?,?,?,?,?)',
+                       (laptop,'Test laptop',hashlib.sha256(token.encode()).hexdigest(),NOW,NOW,''))
+            db.execute('CREATE TABLE IF NOT EXISTS sheet_accounts_cache (name TEXT,age TEXT,sex TEXT,church_address TEXT,position TEXT,sheet_row INTEGER)')
+            db.execute("INSERT INTO sheet_accounts_cache(name,age,sex,church_address,position,sheet_row) VALUES ('Test AO','7','Test Church','Address','Area Overseer',1)")
+            photo = appmod.event_asset_write(image.getvalue())
+            db.execute("UPDATE event_attendees SET name='Rev. Test Overseer',area='District 4',church='District Overseer',address='',pastor='',photo=? WHERE key=?",(photo,PAID))
+            db.execute("UPDATE event_attendees SET address='Test address',pastor='Test pastor',photo=? WHERE key=?",(photo,OTHER))
+            db.commit()
+        with patch.object(appmod,'ccm_churches',return_value=[]):
+            response = self.client.get(prefix+'/snapshot',headers=headers)
+        self.assertEqual(response.status_code,200,response.get_json())
+        payload = response.get_json()
+        self.assertEqual(digest({k:v for k,v in payload.items() if k!='snapshot_hash'}),payload['snapshot_hash'])
+        self.assertEqual(payload['directory']['areas'],['7'])
+        self.assertTrue(all(c['role']!='district_overseer' for c in payload['directory']['churches']))
+        records = {record['key']:record for record in payload['records']}
+        overseer = records[PAID]
+        # Protocol v1 installed laptops reject ALL empty required text fields.
+        for record in records.values():
+            for field, limit in TEXT_LIMITS.items():
+                self.assertLessEqual(len(record[field]),limit)
+                if field!='contact':self.assertTrue(record[field].strip(),field)
+            validate_record(record,EVENT,strict_status=False)
+        self.assertEqual((overseer['address'],overseer['pastor']),('Not applicable','Not applicable'))
+        self.assertEqual(records[OTHER]['address'],'Test address')
+        # A legacy laptop can upload a status change using its downloaded baseline.
+        with patch.object(appmod,'event_render_id',return_value=b''):
+            uploaded = self.client.post(prefix+'/records',headers=headers,json={
+                'operation_id':'f'*32,'base':overseer,'record':dict(overseer,paid=0)})
+        self.assertEqual(uploaded.status_code,200,uploaded.get_json())
+        self.assertEqual(uploaded.get_json()['record']['address'],'Not applicable')
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute('SELECT name,address,pastor,paid FROM event_attendees WHERE key=?',(PAID,)).fetchone()
+        self.assertEqual(row,('Rev. Test Overseer','','',0))
 
     def test_public_registration_progress_is_private_read_only_and_change_driven(self):
         url = '/event-registration/progress?list=1'
