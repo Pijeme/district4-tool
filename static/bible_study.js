@@ -2327,10 +2327,48 @@
         const office=[...(item.getAttribute("style")||"").matchAll(/(?:^|;)\s*mso-highlight\s*:\s*([^;]+)/gi)].at(-1);
         return notesColor(office?.[1])||notesColor(item.style.backgroundColor);
     }
-    function notesRuns(container,includeContainer=false){
+    function notesNormalizeClipboardRuns(rawRuns){
+        // HTML source is often wrapped/indented by Word. In normal HTML those
+        // ASCII whitespace characters collapse, but our saved editor uses
+        // white-space:pre-wrap. Collapse them before saving, across inline
+        // formatting runs, without collapsing an actual BR or a nonbreaking space.
+        const runs=[];let pending=null,lineStart=true;
+        function append(run,text){
+            if(!text)return;
+            const {text:original,clipboardWhiteSpace,clipboardBreak,...format}=run;
+            const last=runs.at(-1),keys=Object.keys(format);
+            if(last&&Object.keys(last).length===keys.length+1&&keys.every(key=>last[key]===format[key]))last.text+=text;
+            else runs.push({...format,text});
+        }
+        function lineBreak(run){
+            pending=null;append(run,"\n");lineStart=true;
+        }
+        function normal(run,text){
+            const collapsed=text.replace(/[ \t\r\n\f]+/g," ");
+            const visible=collapsed.replace(/^ | $/g,"");
+            if(!visible){if(collapsed&&!lineStart&&!pending)pending=run;return;}
+            if(!lineStart&&(pending||collapsed.startsWith(" ")))append(pending||run," ");
+            pending=null;append(run,visible);lineStart=false;
+            if(collapsed.endsWith(" "))pending=run;
+        }
+        for(const run of rawRuns){
+            if(run.clipboardBreak){lineBreak(run);continue;}
+            if(["pre","pre-wrap","break-spaces"].includes(run.clipboardWhiteSpace)){
+                if(run.text){
+                    if(pending&&!lineStart&&!run.text.startsWith("\n"))append(pending," ");
+                    pending=null;append(run,run.text);lineStart=run.text.endsWith("\n");
+                }
+            }else if(run.clipboardWhiteSpace==="pre-line"){
+                const lines=run.text.split("\n");
+                lines.forEach((line,index)=>{if(index)lineBreak(run);normal(run,line);});
+            }else normal(run,run.text);
+        }
+        return runs;
+    }
+    function notesRuns(container,includeContainer=false,clipboard=false){
         const runs=[];
-        function walk(item,inherited={}){
-            if(item.nodeType===Node.TEXT_NODE){if(item.textContent)runs.push({...inherited,text:item.textContent});return;}
+        function walk(item,inherited={},whiteSpace="normal"){
+            if(item.nodeType===Node.TEXT_NODE){if(item.textContent)runs.push({...inherited,text:item.textContent,...(clipboard?{clipboardWhiteSpace:whiteSpace}:{})});return;}
             if(item.nodeType!==Node.ELEMENT_NODE)return;
             if(["SCRIPT","STYLE","IMG","IFRAME"].includes(item.tagName))return;
             const style={...inherited},css=item.style;
@@ -2347,12 +2385,16 @@
             if(css.fontSize)style.font_size=parseFloat(css.fontSize)*(css.fontSize.endsWith("px")?.75:1);
             const family=(css.fontFamily||item.getAttribute("face")||"").split(",")[0].trim().replace(/^["']|["']$/g,"");
             if(notesFonts.includes(family))style.font_family=family;
-            if(item.tagName==="BR"){runs.push({...style,text:"\n"});return;}
-            for(const child of item.childNodes)walk(child,style);
+            if(item.tagName==="BR"){runs.push({...style,text:"\n",...(clipboard?{clipboardBreak:true}:{})});return;}
+            if(clipboard){
+                const mode=css.whiteSpace||(item.tagName==="PRE"?"pre":"");
+                if(["normal","nowrap","pre","pre-wrap","pre-line","break-spaces"].includes(mode))whiteSpace=mode;
+            }
+            for(const child of item.childNodes)walk(child,style,whiteSpace);
         }
         if(includeContainer)walk(container);
         else for(const child of container.childNodes)walk(child);
-        return runs;
+        return clipboard?notesNormalizeClipboardRuns(runs):runs;
     }
     function notesBlocksFromDOM(container){
         const blocks=[];
@@ -2824,17 +2866,33 @@
     // Paste only the formatting understood by the sermon document model.
     // Clipboard markup is parsed in an inert template; original elements,
     // attributes, URLs, event handlers and styles are never inserted.
+    function notesIsWordClipboard(html){
+        return /(?:\bMso(?:Normal|ListParagraph|Heading|Title)\b|\bmso-[\w-]+\s*:|urn:schemas-microsoft-com:(?:office|word)|Microsoft\s+Word)/i.test(html);
+    }
+    function notesClipboardPoints(value){
+        const match=String(value||"").trim().match(/^(\d+(?:\.\d+)?|\.\d+)(pt|px|in|cm|mm|pc)?$/i);
+        if(!match)return undefined;
+        const factor={pt:1,px:.75,in:72,cm:72/2.54,mm:72/25.4,pc:12};
+        return Math.min(36,Number(match[1])*(factor[(match[2]||"pt").toLowerCase()]));
+    }
     function notesClipboardHTML(html){
         const template=document.createElement("template");
         template.innerHTML=html;
         template.content.querySelectorAll("script,style,head,meta,link,img,iframe,object,embed,svg,math,video,audio,input,button,form,template,noscript").forEach(item=>item.remove());
         const blocks=[],selector="p,div,h1,h2,h3,h4,h5,h6,li,ul,ol,blockquote,pre,section,article,table,tr,td,th";
         function emit(items,tag="",marker="",source=null){
-            const runs=notesRuns({childNodes:items}).map(run=>{
+            const runs=notesRuns({childNodes:items},false,true).map(run=>{
                 if(run.font_size!==undefined){if(Number.isFinite(run.font_size))run.font_size=Math.max(6,Math.min(72,run.font_size));else delete run.font_size;}
                 return run;
             });
-            if(!runs.some(run=>run.text.trim()))return;
+            if(!runs.some(run=>run.text.trim())){
+                // A real empty paragraph is meaningful; whitespace between
+                // HTML tags is not. Use an invisible space for a blank block
+                // so it stays one paragraph when saved and reopened.
+                if(tag!=="P"&&!((tag==="DIV"||tag==="LI")&&source?.querySelector("br")))return;
+                const breaks=runs.reduce((sum,run)=>sum+(run.text.match(/\n/g)||[]).length,0);
+                if(breaks<=1)runs.splice(0,runs.length,{text:"\u00a0"});
+            }
             if(marker)runs.unshift({text:marker});
             const text=runs.map(run=>run.text).join(""),heading=/^H[1-6]$/.test(tag);
             let type=notesDetectType(text);
@@ -2846,6 +2904,10 @@
             if(tag==="BLOCKQUOTE"&&type==="paragraph")type="scripture";
             const block={type,runs};
             if(source&&["left","right","center","justify"].includes(source.style.textAlign))block.align=source.style.textAlign;
+            if(source){
+                const spacing=notesClipboardPoints(source.style.marginBottom);
+                if(spacing!==undefined)block.space_after=spacing;
+            }
             blocks.push(block);
         }
         function collect(parent,marker=""){
@@ -2898,17 +2960,18 @@
         const text=event.clipboardData?.getData("text/plain")||"";
         notesRememberUndo();
         const html=event.clipboardData?.getData("text/html")||"";
+        const wordClipboard=notesIsWordClipboard(html);
         let blocks=html?notesClipboardHTML(html):[];
         const hasHighlights=blocks.some(block=>block.runs.some(run=>run.highlight));
         // Keep the existing mobile typing workflow for unformatted paste.
         // Only use the sanitized rich path on touch devices when the clipboard
-        // actually contains highlights.
-        if(!notesDesktop&&!hasHighlights){document.execCommand("insertText",false,text);notesMarkChanged();return;}
+        // contains highlights or Word's paragraph structure.
+        if(!notesDesktop&&!hasHighlights&&!(wordClipboard&&blocks.length)){document.execCommand("insertText",false,text);notesMarkChanged();return;}
         const hasMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(text);
         const rich=blocks.some(block=>block.type==="heading"||block.runs.some(run=>run.bold||run.italic||run.underline||run.color||run.highlight||run.font_size));
         const visibleHTML=blocks.map(block=>block.runs.map(run=>run.text).join("")).join("\n");
         const literalMarkdown=/^\s*#{1,6}\s+|^\s*[-*+]\s+|\*\*[^*\n]+\*\*|__[^_\n]+__|(?:^|\s)\*[^*\n]+\*/m.test(visibleHTML);
-        if(hasMarkdown&&!hasHighlights&&(!rich||literalMarkdown))blocks=notesClipboardMarkdown(text);
+        if(!wordClipboard&&hasMarkdown&&!hasHighlights&&(!rich||literalMarkdown))blocks=notesClipboardMarkdown(text);
         if(blocks.length){
             const safe=document.createElement("div");
             safe.append(...blocks.map(notesBlockDOM));

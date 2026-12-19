@@ -4,6 +4,7 @@ Uses the production clipboard and run-model functions in a real contenteditable
 element without loading live notes, accounts or the application server.
 """
 from pathlib import Path
+import os
 import shutil
 import unittest
 
@@ -13,7 +14,7 @@ except ImportError:
     sync_playwright = None
 
 ROOT = Path(__file__).resolve().parents[1]
-BROWSER = shutil.which('chromium') or shutil.which('google-chrome')
+BROWSER = os.environ.get('SERMON_NOTES_TEST_BROWSER') or shutil.which('chromium') or shutil.which('google-chrome')
 
 
 @unittest.skipUnless(sync_playwright, 'Playwright is required')
@@ -25,7 +26,7 @@ class WordHighlightPasteTests(unittest.TestCase):
         code = (
             section('    function node(', '    function loadingNotice(')
             + section('    function notesDetectType(', '    // Formatting uses the saved run model')
-            + section('    function notesClipboardHTML(', '    element("NotesFormat").addEventListener("mousedown"')
+            + section('    function notesIsWordClipboard(', '    element("NotesFormat").addEventListener("mousedown"')
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
@@ -33,7 +34,7 @@ class WordHighlightPasteTests(unittest.TestCase):
             )
             try:
                 page = browser.new_page()
-                page.set_content('<div id="editor" contenteditable="true"></div>')
+                page.set_content('<style>#editor{white-space:pre-wrap}#editor p{margin:0 0 10px}</style><div id="editor" contenteditable="true"></div>')
                 page.add_script_tag(content=r"""
                     const notesEditor=document.getElementById('editor');
                     const notesFonts=['Calibri','Arial','Times New Roman'];
@@ -96,6 +97,41 @@ class WordHighlightPasteTests(unittest.TestCase):
                     notesDesktop=false;
                     paste('<p><b>Unhighlighted</b></p>','Unhighlighted');
                     check(notesEditor.innerText.trim()==='Unhighlighted','Mobile plain paste regressed');
+
+                    // Word's HTML can wrap source text inside and between
+                    // formatting spans. Only an explicit BR is a soft break.
+                    const wrapped='<p class="MsoNormal" style="margin:0in 0in 6pt"><span>Jesus was actively\n  involved</span>\n    <span style="mso-highlight:yellow">in ministry.</span>\r\n  <b>He did not</b> remain<br>\n  <i>on one line intentionally.</i></p>\n<p class="MsoNormal" style="margin-bottom:0pt">Second paragraph.</p>\n<p class="MsoNormal"><o:p>&nbsp;</o:p></p>\n<p class="MsoNormal">Final paragraph.</p>';
+                    const expectedFirst='Jesus was actively involved in ministry. He did not remain\non one line intentionally.';
+                    const asText=block=>block.runs.map(run=>run.text).join('');
+                    function verifyParagraphs(blocks){
+                        check(blocks.length===4,'Unexpected paragraph count: '+JSON.stringify(blocks));
+                        check(asText(blocks[0])===expectedFirst,'Source line-wrapping became real line breaks: '+JSON.stringify(blocks[0]));
+                        check(asText(blocks[1])==='Second paragraph.','Paragraph boundary lost');
+                        check(!asText(blocks[2]).trim(),'Intentional blank paragraph lost');
+                        check(asText(blocks[3])==='Final paragraph.','Final paragraph lost');
+                    }
+                    const parsed=notesClipboardHTML(wrapped);
+                    verifyParagraphs(parsed);
+                    check(parsed[0].space_after===6&&parsed[1].space_after===0,'Word paragraph spacing lost');
+                    check(parsed[0].runs.some(r=>r.highlight==='#ffff00'&&r.text.includes('in ministry.')),'Word highlight lost during whitespace normalization');
+                    for(const desktop of [true,false]){
+                        notesDesktop=desktop;
+                        paste(wrapped,'Jesus was actively\ninvolved in ministry.\nHe did not remain\non one line intentionally.\nSecond paragraph.\n\nFinal paragraph.');
+                        verifyParagraphs(notesDocument());
+                        const saved=JSON.parse(JSON.stringify(notesDocument()));
+                        check(saved[0].space_after===6&&saved[1].space_after===0,'Word spacing did not survive editor paste: '+JSON.stringify(saved));
+                        notesEditor.replaceChildren(...saved.map(notesBlockDOM));
+                        verifyParagraphs(notesDocument());
+                        check(notesDocument()[0].space_after===6&&notesDocument()[1].space_after===0,'Word spacing did not survive reopening notes');
+                    }
+                    const unhighlighted='<p class="MsoNormal">One continuous\n paragraph.<br>Manual line break.</p>';
+                    notesDesktop=false;
+                    paste(unhighlighted,'One continuous\nparagraph.\nManual line break.');
+                    check(asText(notesDocument()[0])==='One continuous paragraph.\nManual line break.','Touch Word paste used the raw plain-text wrapping');
+                    const pre=notesClipboardHTML('<pre>Keep  spaces\nand lines.</pre>');
+                    check(asText(pre[0])==='Keep  spaces\nand lines.','Intentional preformatted text was collapsed');
+                    const nbsp=notesClipboardHTML('<p>Keep&nbsp;&nbsp;this <span>word</span>.\n</p>');
+                    check(asText(nbsp[0])==='Keep\u00a0\u00a0this word.','Nonbreaking spaces lost');
                 }""")
             finally:
                 browser.close()
