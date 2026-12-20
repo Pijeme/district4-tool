@@ -332,5 +332,17 @@ def register_mixhub_routes(app, owner):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return response
 
+    def worship_technology():
+        selected = request.args.get("app", "media-studio")
+        if selected == "mixhub":
+            return admin()
+        owner._require_website_owner()
+        if selected != "media-studio":
+            abort(404)
+        if request.method == "POST":
+            abort(405)
+        return app.view_functions["media_studio_developer_page"]()
+
+    app.add_url_rule("/ao-tool/worship-technology", "worship_technology", worship_technology, methods=["GET", "POST"])
     app.add_url_rule("/ao-tool/mixhub/licenses", "mixhub_licenses", admin, methods=["GET", "POST"])
     app.register_blueprint(api)

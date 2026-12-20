@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Worship Technology | Developer{% endblock %}
+{% block content %}
+<style>
+.wt-workspace{max-width:1100px;margin:20px auto;padding:0 16px;box-sizing:border-box;min-width:0}
+.wt-workspace .wt-title{font-size:clamp(24px,4vw,32px);margin:0 0 16px;line-height:1.25}
+.wt-workspace .wt-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 20px}
+.wt-workspace .wt-tab{display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;text-decoration:none;color:inherit;font-weight:700;border:1px solid #81928e66;border-radius:12px;padding:13px 8px;background:rgba(127,145,145,.08);min-width:0}
+.wt-workspace .wt-tab:hover,.wt-workspace .wt-tab:focus-visible{border-color:#3971ce}
+.wt-workspace .wt-tab[aria-current="page"]{color:#fff;background:linear-gradient(125deg,#6c49cc,#2563b9);border-color:transparent}
+@media(max-width:480px){.wt-workspace{padding:0 8px}.wt-workspace .wt-tab{font-size:14px}}
+</style>
+<section class="wt-workspace">
+  <h1 class="wt-title">Worship Technology</h1>
+  <nav class="wt-tabs" aria-label="Worship technology applications">
+    <a class="wt-tab" href="{{ url_for('worship_technology', app='media-studio') }}"{% if technology_app == 'media-studio' %} aria-current="page"{% endif %}>Worship Media Studio</a>
+    <a class="wt-tab" href="{{ url_for('worship_technology', app='mixhub') }}"{% if technology_app == 'mixhub' %} aria-current="page"{% endif %}>Worship MixHub</a>
+  </nav>
+  {% block technology_content %}{% endblock %}
+</section>
+{% endblock %}

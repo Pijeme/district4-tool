@@ -15,7 +15,8 @@ import tempfile
 import types
 import unittest
 
-from flask import Flask, abort, request, session, g
+from flask import Flask, abort, request, session, g, render_template
+from jinja2 import ChoiceLoader, DictLoader
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
@@ -69,6 +70,21 @@ class MixHubTests(unittest.TestCase):
             if write and not hmac.compare_digest(request.form.get("csrf_token", ""), session.get("website_activity_csrf", "missing")):
                 abort(400)
         self.owner = types.SimpleNamespace(get_db=get_db, sync_from_sheets_if_needed=lambda: True, _require_website_owner=guard)
+        # This isolated Flask app does not register the rest of the website's
+        # navigation endpoints. Render the real shared workspace with a minimal base.
+        self.app.jinja_loader = ChoiceLoader([
+            DictLoader({"base.html": "<title>{% block title %}{% endblock %}</title><main>{% block content %}{% endblock %}</main>"}),
+            self.app.jinja_loader,
+        ])
+        for endpoint in ("media_studio_licenses", "media_studio_maintenance_page",
+                         "media_studio_admin.index", "media_studio_import", "media_studio_duplicates"):
+            self.app.add_url_rule("/test/" + endpoint, endpoint, lambda: "")
+        @self.app.get("/ao-tool/media-studio")
+        def media_studio_developer_page():
+            guard()
+            return render_template("media_studio_developer.html",
+                lyrics_status=types.SimpleNamespace(total=0, artists=0, languages={}),
+                lyrics_job={}, lyrics_csrf=session.get("website_activity_csrf", ""))
         register_mixhub_routes(self.app, self.owner)
         self.client = self.app.test_client()
 
@@ -192,6 +208,37 @@ class MixHubTests(unittest.TestCase):
         for _ in range(10):
             self.assertEqual(self.activate(password="wrong").status_code, 401)
         self.assertEqual(self.activate().status_code, 429)
+
+    def test_worship_technology_workspace(self):
+        workspace = "/ao-tool/worship-technology"
+        self.assertEqual(self.client.get(workspace).status_code, 403)
+        self.assertEqual(self.client.get(workspace + "?app=mixhub").status_code, 403)
+        with self.client.session_transaction() as s:
+            s["ao_username"], s["website_activity_csrf"] = "Pijeme", "synthetic-csrf"
+        media = self.client.get(workspace)
+        self.assertEqual(media.status_code, 200)
+        media_page = media.get_data(as_text=True)
+        self.assertIn("Master Lyrics", media_page)
+        self.assertIn('app=media-studio" aria-current="page"', media_page)
+        self.assertIn("Worship MixHub", media_page)
+        self.assertEqual(self.client.get("/ao-tool/media-studio").status_code, 200)
+        response = self.client.get(workspace + "?app=mixhub")
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+        self.assertIn("Worship Technology", page)
+        self.assertIn("Worship Media Studio", page)
+        self.assertIn("Worship MixHub", page)
+        self.assertIn('app=mixhub" aria-current="page"', page)
+        self.assertIn('action="/ao-tool/worship-technology?app=mixhub"', page)
+        self.assertEqual(self.client.post(workspace + "?app=mixhub", data={"action": "generate", "name": "Synthetic church"}).status_code, 400)
+        response = self.client.post(workspace + "?app=mixhub", data={"action": "generate", "name": "Synthetic church", "csrf_token": "synthetic-csrf"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Lifetime code created", response.get_data(as_text=True))
+        self.assertNotIn("Lifetime code created", self.client.get(workspace + "?app=mixhub").get_data(as_text=True))
+        self.assertEqual(self.client.post(workspace, data={"csrf_token": "synthetic-csrf"}).status_code, 405)
+        self.assertEqual(self.client.get(workspace + "?app=unknown").status_code, 404)
+        self.assertEqual(self.client.get("/ao-tool/mixhub/licenses").status_code, 200)
 
     def test_owner_guard_and_csrf(self):
         self.assertEqual(self.client.get("/ao-tool/mixhub/licenses").status_code, 403)

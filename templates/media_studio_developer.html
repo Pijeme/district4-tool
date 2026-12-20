@@ -1,20 +1,19 @@
-{% extends "base.html" %}
-{% block title %}Media Studio | Developer{% endblock %}
-{% block content %}
+{% extends "worship_technology.html" %}
+{% set technology_app = 'media-studio' %}
+{% block technology_content %}
 <style>
-.ms-dev{max-width:1050px;margin:18px auto;padding:16px;color:inherit;line-height:1.55}
-.ms-dev h1{font-size:28px;margin:0 0 4px}.ms-dev h2{font-size:19px;margin:0 0 10px}
+.ms-dev{margin:18px 0;padding:0;color:inherit;line-height:1.55}
+.ms-dev .ms-app-title{font-size:23px;margin:0 0 4px}.ms-dev h2{font-size:19px;margin:0 0 10px}
 .ms-dev h3{font-size:15px;margin:14px 0 5px}.ms-dev p{margin:6px 0 12px}
 .ms-dev .ms-panel{border:1px solid #81928e66;border-radius:12px;padding:17px;margin:12px 0;background:rgba(127,145,145,.06)}
 .ms-dev .ms-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .ms-dev .ms-grid .ms-panel{margin:0}.ms-dev ol,.ms-dev ul{padding-left:22px;margin:7px 0}
 .ms-dev li{margin:4px 0}.ms-dev .ms-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 .ms-dev .ms-muted{opacity:.78;font-size:13px}.ms-dev summary{cursor:pointer;font-weight:650}
-@media(max-width:680px){.ms-dev{padding:10px}.ms-dev .ms-grid{grid-template-columns:1fr}}
+@media(max-width:680px){.ms-dev{padding:0}.ms-dev .ms-grid{grid-template-columns:1fr}}
 </style>
 <section class="ms-dev">
-  <div class="ms-label">Owner only · Development workspace</div>
-  <h1>IOWO Media Studio</h1>
+  <h2 class="ms-app-title">Worship Media Studio</h2>
   <p>Project plan and private Master Lyrics staging administration. The desktop project remains independent of the District 4 Tool.</p>
   <div class="ms-panel">
     <h2>Current phase — Song Mode</h2>
