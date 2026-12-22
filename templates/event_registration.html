@@ -76,6 +76,27 @@
     {% if not admin %}
     <section class="event-panel event-login"><h2>Admin access</h2><p>Unlock the attendee list, payments, printing, release and Google submission.</p><form method="post" action="{{ url_for('event_login') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button class="event-btn">Unlock admin</button></form></section>
     {% else %}
+    {% if event %}
+    <details class="event-panel">
+      <summary><strong>Temporary Meal Passes</strong></summary>
+      <p class="event-help">After generating passes, refresh this event’s roster in the Android master app. Each guest can use their pass once per meal session.</p>
+      {% if today <= event.end_date %}
+      <form method="post" action="{{ url_for('event_meal_pass_pdf', event_key=event.key, batch=meal_pass_batch_token) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <label>Number of passes <input type="number" name="quantity" value="10" min="1" max="200" required></label>
+        <button class="event-btn" type="submit">Generate A4 PDF</button>
+      </form>
+      <p class="event-help">Print at actual size on A4. Each full page has 10 passes. Refresh the roster after the event to remove expired passes.</p>
+      {% endif %}
+      {% if meal_pass_batches %}
+      <ul>
+        {% for batch in meal_pass_batches %}
+        <li><a href="{{ url_for('event_meal_pass_pdf', event_key=event.key, batch=batch.batch) }}">Reprint guests {{ batch.first_pass }}–{{ batch.last_pass }} ({{ batch.quantity }} passes)</a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </details>
+    {% endif %}
     <dialog id="eventSettingsDialog" class="event-dialog event-settings-dialog" aria-labelledby="eventSettingsTitle">
       <div class="event-settings-header"><div><h2 id="eventSettingsTitle">Global settings</h2><p>Manage your event, printing and Google backup.</p></div><button class="event-close" type="button" id="eventSettingsClose" aria-label="Close settings">&times;</button></div>
       <div class="event-settings-body">

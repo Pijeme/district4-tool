@@ -7675,6 +7675,11 @@ def event_tables():
             revision INTEGER NOT NULL DEFAULT 1, backed_up_revision INTEGER NOT NULL DEFAULT 0,
             sheet_row INTEGER, cloud_snapshot TEXT NOT NULL DEFAULT '', backup_error TEXT NOT NULL DEFAULT '',
             UNIQUE(event_id,number));
+        CREATE TABLE IF NOT EXISTS event_temp_meal_passes (
+            id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
+            event_id INTEGER NOT NULL REFERENCES registration_events(id),
+            batch TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS event_temp_meal_pass_batch ON event_temp_meal_passes(event_id,batch);
         CREATE TABLE IF NOT EXISTS event_request_limits (
             key TEXT PRIMARY KEY, started REAL NOT NULL, count INTEGER NOT NULL);
     ''')
@@ -8010,6 +8015,10 @@ def event_meal_api_claims(event_key):
                 continue
             meal = get_db().execute('SELECT * FROM event_meal_sessions WHERE event_id=? AND key=?',(event['id'],meal_key)).fetchone()
             person = get_db().execute("SELECT * FROM event_attendees WHERE event_id=? AND key=? AND complete=1 AND deleted_at=''",(event['id'],ticket)).fetchone()
+            if person is None:
+                person = get_db().execute('''SELECT printf('Temporary Meal Guest %d',id) AS name,
+                    '' AS area, '' AS church, 1 AS paid FROM event_temp_meal_passes
+                    WHERE event_id=? AND key=?''', (event['id'], ticket)).fetchone()
             duplicate = get_db().execute("SELECT key FROM event_meal_claims WHERE event_id=? AND meal_key=? AND ticket_key=? AND status='accepted'",(event['id'],meal_key,ticket)).fetchone()
             # Enrolled scanner uploads describe meals already served offline;
             # disabling a meal afterward must not invalidate its scan history.
@@ -8599,10 +8608,13 @@ def event_registration():
                  (chosen['id'],))] if chosen and (tab=='attendees' or tab=='admin' and admin) else []
     registered_count = get_db().execute("SELECT COUNT(*) FROM event_attendees WHERE event_id=? AND complete=1 AND deleted_at=''",
                                       (chosen['id'],)).fetchone()[0] if chosen else 0
-    meal_sessions, meal_totals = [], []
+    meal_sessions, meal_totals, meal_pass_batches = [], [], []
     if tab=='admin' and admin:
         event_meal_tables()
         if chosen:
+            meal_pass_batches = get_db().execute('''SELECT batch, COUNT(*) AS quantity, MIN(id) AS first_pass,
+                MAX(id) AS last_pass FROM event_temp_meal_passes WHERE event_id=?
+                GROUP BY batch ORDER BY first_pass DESC LIMIT 20''', (chosen['id'],)).fetchall()
             meal_sessions = [dict(row) for row in get_db().execute('''SELECT s.key,s.name,s.service_date,s.enabled,
                 SUM(CASE WHEN c.status='accepted' THEN 1 ELSE 0 END) AS served
                 FROM event_meal_sessions s LEFT JOIN event_meal_claims c ON c.event_id=s.event_id AND c.meal_key=s.key
@@ -8634,12 +8646,80 @@ def event_registration():
         csrf=event_csrf(), churches=churches, areas=areas, draft=draft, form_key=session['event_form_key'],
         today=utc_now().astimezone(PH_TZ or timezone(timedelta(hours=8))).date().isoformat(), event_types=EVENT_TYPES,
         meal_sessions=meal_sessions,meal_totals=meal_totals,
+        meal_pass_batches=meal_pass_batches, meal_pass_batch_token=uuid.uuid4().hex if admin else '',
         registered_count=registered_count,
         completed_count=sum(bool(p['paid'] and p['physical_printed'] and p['released']) for p in attendees),
         pending_deletions=event_pending_deletions() if admin else 0,
         registration_preview=bool(active and tab=='registration' and utc_now()<EVENT_REGISTRATION_OPENS_AT
                                   and (admin or developer)),
         opening_at=EVENT_REGISTRATION_OPENS_AT.isoformat())
+
+
+@app.route('/event-registration/admin/events/<event_key>/meal-passes/<batch>.pdf', methods=['GET', 'POST'])
+def event_meal_pass_pdf(event_key, batch):
+    if not event_admin():
+        abort(403)
+    if not re.fullmatch(r'[a-f0-9]{32}', batch):
+        abort(404)
+    event_tables()
+    event = event_meal_event(event_key)
+    db = get_db()
+    if request.method == 'POST':
+        event_guard(admin=True)
+        quantity = request.form.get('quantity', type=int)
+        if quantity is None or not 1 <= quantity <= 200:
+            abort(400, 'Enter a quantity from 1 to 200.')
+        if utc_now().astimezone(timezone(timedelta(hours=8))).date().isoformat() > event['end_date']:
+            abort(400, 'This event has already ended.')
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            existing = db.execute('SELECT COUNT(*) FROM event_temp_meal_passes WHERE event_id=? AND batch=?',
+                                  (event['id'], batch)).fetchone()[0]
+            if existing and existing != quantity:
+                abort(409, 'Reload the event page to create another batch.')
+            if not existing:
+                now = utc_now_iso()
+                db.executemany('INSERT INTO event_temp_meal_passes(key,event_id,batch,created_at) VALUES (?,?,?,?)',
+                               [(uuid.uuid4().hex, event['id'], batch, now) for _ in range(quantity)])
+        return redirect(url_for('event_meal_pass_pdf', event_key=event_key, batch=batch), code=303)
+
+    passes = db.execute('SELECT id,key FROM event_temp_meal_passes WHERE event_id=? AND batch=? ORDER BY id',
+                        (event['id'], batch)).fetchall()
+    if not passes:
+        abort(404)
+    from reportlab.graphics import renderPDF
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.pdfgen import canvas
+
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=A4)
+    pdf.setTitle('Temporary Meal Guests')
+    for index, meal_pass in enumerate(passes):
+        slot = index % 10
+        if index and not slot:
+            pdf.showPage()
+        x = (9 + (slot % 2) * 96) * mm
+        y = (9 + (4 - slot // 2) * 55.8) * mm
+        pdf.setLineWidth(0.35)
+        pdf.rect(x, y, 96 * mm, 55.8 * mm)
+        pdf.setFont('Helvetica-Bold', 11)
+        pdf.drawCentredString(x + 48 * mm, y + 48 * mm, f"Temporary Meal Guest {meal_pass['id']}")
+        qr = QrCodeWidget(CCM_BASE_URL.rsplit('/ccm', 1)[0]
+                          + url_for('event_ticket', key=meal_pass['key']),
+                          barWidth=38 * mm, barHeight=38 * mm, barBorder=4, barLevel='M')
+        drawing = Drawing(38 * mm, 38 * mm)
+        drawing.add(qr)
+        renderPDF.draw(drawing, pdf, x + 29 * mm, y + 8 * mm)
+        pdf.setFont('Helvetica', 9)
+        pdf.drawCentredString(x + 48 * mm, y + 5 * mm, f"Valid through {event['end_date']}")
+    pdf.save()
+    output.seek(0)
+    response = send_file(output, mimetype='application/pdf', download_name='temporary-meal-passes.pdf')
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @app.get('/event-registration/progress')

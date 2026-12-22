@@ -231,7 +231,13 @@ def register_meal_scanner_api(app, get_db, event_tables, check_admin_password, r
         rows = db.execute('''SELECT key,name,number,area,church,updated_at,revision
                              FROM event_attendees
                              WHERE event_id=? AND complete=1 AND paid=1 AND deleted_at=''
-                             ORDER BY key''', (event['id'],)).fetchall()
+                             UNION ALL
+                             SELECT key,printf('Temporary Meal Guest %d',id),1000000000+id,
+                                    '' AS area,'' AS church,created_at,1
+                             FROM event_temp_meal_passes WHERE event_id=? AND ?<=?
+                             ORDER BY key''', (event['id'], event['id'],
+                                 (datetime.now(timezone.utc)+timedelta(hours=8)).date().isoformat(),
+                                 event['end_date'])).fetchall()
         people = [dict(r) for r in rows]
         snapshot = hashlib.sha256(json.dumps(people, sort_keys=True, separators=(',', ':'),
                                              ensure_ascii=False).encode('utf-8')).hexdigest()
