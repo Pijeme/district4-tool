@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}IOWO Software Downloads{% endblock %}
+{% block content %}
+<section style="max-width:980px;margin:24px auto;padding:0 16px">
+  <h1 style="margin:0 0 8px">IOWO Software &amp; Downloads</h1>
+  <p style="margin:0 0 20px;opacity:.8">Official downloads for IOWO Worship Technology software, add-ons, and apps.</p>
+  {% if grouped %}
+    {% for group in grouped %}
+      <div style="background:rgba(255,255,255,.04);border:1px solid #81928e55;border-radius:14px;padding:16px 18px;margin-bottom:18px">
+        <h2 style="margin:0 0 4px;font-size:20px">{{ group.label }}</h2>
+        <p style="margin:0 0 12px;font-size:13px;opacity:.8">{{ group.description }}</p>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          {% for item in group['items'] %}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border:1px solid #81928e33;border-radius:10px">
+              <div>
+                <strong>{{ item.title }}</strong>{% if item.version %} <small>({{ item.version }})</small>{% endif %}
+                <div style="font-size:12px;opacity:.78">{{ item.filename }} · {{ item.size_label }} · {{ item.uploaded_at }}</div>
+                {% if item.notes %}<div style="font-size:13px;margin-top:4px">{{ item.notes }}</div>{% endif %}
+              </div>
+              <a href="{{ item.download_url }}" style="padding:8px 14px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:700">Download</a>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p style="opacity:.75">No software downloads have been published yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

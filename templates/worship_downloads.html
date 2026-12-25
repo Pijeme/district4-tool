@@ -1,0 +1,205 @@
+{% extends "worship_technology.html" %}
+{% block technology_content %}
+<style>
+.dl-card{background:rgba(255,255,255,.04);border:1px solid #81928e55;border-radius:14px;padding:16px 18px;margin-bottom:18px}
+.dl-card h2{margin:0 0 10px;font-size:19px}
+.dl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.dl-field{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
+.dl-field input,.dl-field select,.dl-field textarea{padding:9px 10px;border-radius:8px;border:1px solid #81928e66;background:rgba(127,145,145,.08);color:inherit;font-size:14px}
+.dl-pills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.dl-pill{font-size:12px;padding:5px 9px;border-radius:999px;border:1px solid #81928e66;background:rgba(127,145,145,.1);color:inherit;cursor:pointer}
+.dl-pill.done{border-color:#22c55e;color:#16a34a;font-weight:700}
+.dl-progress{height:10px;border-radius:6px;background:rgba(127,145,145,.2);overflow:hidden;margin:10px 0}
+.dl-progress-fill{height:100%;width:0%;background:linear-gradient(90deg,#2563eb,#14b8a6);transition:width .15s linear}
+.dl-btn{padding:9px 14px;border-radius:8px;border:1px solid #3971ce;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}
+.dl-btn.secondary{background:transparent;color:inherit;border-color:#81928e66}
+.dl-btn.danger{background:#dc2626;border-color:#dc2626}
+.dl-table{width:100%;border-collapse:collapse;font-size:13px}
+.dl-table th,.dl-table td{text-align:left;padding:9px 8px;border-bottom:1px solid #81928e33;vertical-align:top}
+.dl-code{font-family:monospace;font-size:12px;word-break:break-all}
+</style>
+
+<div class="dl-card">
+  <h2>Upload Software or Voice Add-on Package</h2>
+  <p style="margin:0 0 10px;font-size:13px;opacity:.85">
+    Uploads in 4 MB chunks so large files (up to several GB) upload reliably to your 100 GB server.
+    Public download page: <a href="{{ url_for('software_downloads.public_downloads_page') }}" target="_blank">/downloads</a>
+  </p>
+
+  <div style="font-size:12px;font-weight:700;opacity:.8;margin-bottom:4px">Quick-fill exact filenames for IOWO Media Studio Voice Detection:</div>
+  <div class="dl-pills">
+    {% for fname, desc in recommended_voice %}
+      <button type="button" class="dl-pill{% if fname in installed_voice %} done{% endif %}" data-quick-voice="{{ fname }}" data-quick-title="{{ desc }}">
+        {% if fname in installed_voice %}✓ {% endif %}{{ fname }}
+      </button>
+    {% endfor %}
+  </div>
+
+  <div class="dl-grid">
+    <label class="dl-field">Category
+      <select id="dlCategory">
+        {% for key, meta in categories.items() %}
+          <option value="{{ key }}">{{ meta.label }} ({{ meta.url_prefix }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="dl-field">Target Filename
+      <input id="dlFilename" type="text" placeholder="e.g. ggml-small-q5_1.bin" />
+    </label>
+    <label class="dl-field">Display Title
+      <input id="dlTitle" type="text" placeholder="e.g. IOWO Media Studio Setup" />
+    </label>
+    <label class="dl-field">Version (optional)
+      <input id="dlVersion" type="text" placeholder="e.g. v0.2.15 or b5907" />
+    </label>
+  </div>
+  <label class="dl-field" style="margin-top:10px">Notes (optional)
+    <textarea id="dlNotes" rows="2" placeholder="Short description for church users"></textarea>
+  </label>
+  <label class="dl-field" style="margin-top:10px">Choose File
+    <input id="dlFile" type="file" />
+  </label>
+
+  <div id="dlProgressWrap" hidden>
+    <div id="dlStatus" style="font-size:13px;margin-top:8px"></div>
+    <div class="dl-progress"><div id="dlProgressFill" class="dl-progress-fill"></div></div>
+  </div>
+  <div style="margin-top:12px;display:flex;gap:8px">
+    <button id="dlUploadBtn" type="button" class="dl-btn">Upload Package</button>
+  </div>
+</div>
+
+<div class="dl-card">
+  <h2>Hosted Downloads ({{ items|length }})</h2>
+  {% if items %}
+    <table class="dl-table">
+      <thead>
+        <tr>
+          <th>Package</th>
+          <th>Category</th>
+          <th>Size</th>
+          <th>Direct URL</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+          <tr>
+            <td>
+              <strong>{{ item.title }}</strong>{% if item.version %} <small>({{ item.version }})</small>{% endif %}<br>
+              <span class="dl-code">{{ item.filename }}</span>
+              {% if item.notes %}<div style="font-size:12px;opacity:.8">{{ item.notes }}</div>{% endif %}
+            </td>
+            <td>{{ item.category_label }}</td>
+            <td>{{ item.size_label }}<br><small style="opacity:.7">{{ item.uploaded_at }}</small></td>
+            <td class="dl-code"><a href="{{ item.download_url }}">{{ item.download_url }}</a></td>
+            <td style="white-space:nowrap">
+              <button type="button" class="dl-btn secondary" onclick="navigator.clipboard.writeText(location.origin + '{{ item.download_url }}')">Copy Link</button>
+              <button type="button" class="dl-btn danger" data-del-cat="{{ item.category }}" data-del-file="{{ item.filename }}">Delete</button>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p style="margin:0;opacity:.75">No packages uploaded yet. Choose a file above to host it on your server.</p>
+  {% endif %}
+</div>
+
+<script>
+(() => {
+  const csrf = {{ csrf|tojson }};
+  const $ = id => document.getElementById(id);
+
+  document.querySelectorAll('[data-quick-voice]').forEach(btn => {
+    btn.onclick = () => {
+      $('dlCategory').value = 'media-studio-voice';
+      $('dlFilename').value = btn.dataset.quickVoice;
+      $('dlTitle').value = btn.dataset.quickTitle;
+    };
+  });
+
+  $('dlFile').onchange = () => {
+    const f = $('dlFile').files[0];
+    if (f && !$('dlFilename').value.trim()) $('dlFilename').value = f.name;
+    if (f && !$('dlTitle').value.trim()) $('dlTitle').value = f.name;
+  };
+
+  $('dlUploadBtn').onclick = async () => {
+    const file = $('dlFile').files[0];
+    const filename = $('dlFilename').value.trim();
+    if (!file) { alert('Choose a file to upload.'); return; }
+    if (!filename) { alert('Enter a target filename.'); return; }
+
+    const btn = $('dlUploadBtn');
+    btn.disabled = true;
+    $('dlProgressWrap').hidden = false;
+    $('dlProgressFill').style.width = '1%';
+
+    const chunkSize = 4 * 1024 * 1024; // 4 MB chunks
+    const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize));
+    const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * chunkSize;
+        const end = Math.min(file.size, start + chunkSize);
+        const fd = new FormData();
+        fd.append('upload_id', uploadId);
+        fd.append('chunk_index', String(i));
+        fd.append('chunk', file.slice(start, end), filename);
+
+        const pct = Math.round(((i + 0.5) / totalChunks) * 95);
+        $('dlStatus').textContent = `Uploading chunk ${i + 1} / ${totalChunks} (${(end / 1048576).toFixed(1)} / ${(file.size / 1048576).toFixed(1)} MB)…`;
+        $('dlProgressFill').style.width = pct + '%';
+
+        const resp = await fetch('{{ url_for("software_downloads.upload_chunk") }}', {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': csrf },
+          body: fd
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || 'Chunk upload failed.');
+      }
+
+      $('dlStatus').textContent = 'Finalizing and verifying SHA-256…';
+      $('dlProgressFill').style.width = '98%';
+
+      const fin = await fetch('{{ url_for("software_downloads.upload_finish") }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({
+          upload_id: uploadId,
+          category: $('dlCategory').value,
+          filename,
+          title: $('dlTitle').value.trim() || filename,
+          version: $('dlVersion').value.trim(),
+          notes: $('dlNotes').value.trim()
+        })
+      });
+      const finData = await fin.json();
+      if (!fin.ok || !finData.ok) throw new Error(finData.error || 'Failed to finalize upload.');
+
+      $('dlProgressFill').style.width = '100%';
+      $('dlStatus').textContent = 'Upload complete! Refreshing…';
+      location.reload();
+    } catch (err) {
+      $('dlStatus').textContent = 'Error: ' + err.message;
+      btn.disabled = false;
+    }
+  };
+
+  document.querySelectorAll('[data-del-file]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm('Delete ' + btn.dataset.delFile + ' from server?')) return;
+      const resp = await fetch('{{ url_for("software_downloads.delete_download") }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ category: btn.dataset.delCat, filename: btn.dataset.delFile })
+      });
+      if (resp.ok) location.reload();
+    };
+  });
+})();
+</script>
+{% endblock %}

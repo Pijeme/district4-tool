@@ -336,6 +336,8 @@ def register_mixhub_routes(app, owner):
         selected = request.args.get("app", "media-studio")
         if selected == "mixhub":
             return admin()
+        if selected == "downloads":
+            return app.view_functions["software_downloads_developer_page"]()
         owner._require_website_owner()
         if selected != "media-studio":
             abort(404)
