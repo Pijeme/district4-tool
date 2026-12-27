@@ -27,6 +27,10 @@
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <button type="submit" class="ml-btn-push">Push New Songs to All Databases</button>
   </form>
+  <form method="post" action="{{ url_for('media_studio_admin.backup_drive') }}" style="margin:0" onsubmit="return confirm('Upload a full Master Lyrics backup (JSON + manifest) to Google Drive?')">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <button type="submit" class="ml-btn-primary">Backup Lyrics to Drive</button>
+  </form>
   <form method="post" action="{{ url_for('media_studio_admin.sharing') }}" style="margin:0">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <button name="enabled" value="{{ '0' if sharing else '1' }}">{{ 'Pause sharing' if sharing else 'Enable sharing' }}</button>
@@ -38,11 +42,18 @@
 <h2>Uploaded Songs Waiting for Review ({{ pending_count }})</h2>
 <p>Songs uploaded from churches are saved in their <strong>Personal Database</strong> first. Review them side-by-side here before merging into the Master Database.</p>
 {% if queue %}
+<form method="post" action="{{ url_for('media_studio_admin.review_bulk_action') }}" id="ml-bulk-form">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+  <button type="submit" name="decision" value="approve" id="ml-approve-selected-btn" class="ml-btn-primary" disabled onclick="return confirm('Approve all selected songs and add them to the Master Lyrics database?')">Approve Selected (0)</button>
+  <button type="button" id="ml-select-all-btn" class="ml-btn-secondary">Select All</button>
+</div>
 <div class="ml-scroll"><table>
-<thead><tr><th>Song Title</th><th>Artist</th><th>Language</th><th>Uploaded By</th><th>Database Check</th><th>Action</th></tr></thead>
+<thead><tr><th style="width:36px"><input type="checkbox" id="ml-select-all" aria-label="Select all uploaded songs"></th><th>Song Title</th><th>Artist</th><th>Language</th><th>Uploaded By</th><th>Database Check</th><th>Action</th></tr></thead>
 <tbody>
 {% for row in queue %}
 <tr>
+  <td><input type="checkbox" class="ml-row-chk" name="sid" value="{{ row.id }}" aria-label="Select {{ row.title }}"></td>
   <td><strong>{{ row.title }}</strong></td>
   <td>{{ row.artist }}</td>
   <td>{{ row.language }}</td>
@@ -53,6 +64,27 @@
 {% endfor %}
 </tbody>
 </table></div>
+</form>
+<script>
+(function(){
+  var allChk=document.getElementById('ml-select-all');
+  var allBtn=document.getElementById('ml-select-all-btn');
+  var approveBtn=document.getElementById('ml-approve-selected-btn');
+  var rows=Array.prototype.slice.call(document.querySelectorAll('.ml-row-chk'));
+  function sync(){
+    var n=rows.filter(function(c){return c.checked;}).length;
+    approveBtn.textContent='Approve Selected ('+n+')';
+    approveBtn.disabled=n===0;
+    allChk.checked=n>0&&n===rows.length;
+    allChk.indeterminate=n>0&&n<rows.length;
+    allBtn.textContent=n===rows.length?'Clear Selection':'Select All';
+  }
+  allChk.addEventListener('change',function(){rows.forEach(function(c){c.checked=allChk.checked;});sync();});
+  allBtn.addEventListener('click',function(){var target=rows.some(function(c){return !c.checked;});rows.forEach(function(c){c.checked=target;});sync();});
+  rows.forEach(function(c){c.addEventListener('change',sync);});
+  sync();
+})();
+</script>
 {% else %}<p>No pending uploaded songs.</p>{% endif %}
 {% if pending_count > 100 %}<p>Showing the oldest 100; review these to see more.</p>{% endif %}
 </div>

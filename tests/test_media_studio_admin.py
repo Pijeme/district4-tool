@@ -77,3 +77,15 @@ class AdminTests(unittest.TestCase):
             m.install_import(manifest,raw,path)
             with a.connect(path) as db:
                 self.assertIsNone(a.get(db,"stable-id"))
+            # Bulk approve selected + Drive backup export package validation.
+            s1=a.auto_queue_submission("acc2","church2","bulk-1",{"title":"Bulk Song 1","artist":"A","language":"Cebuano","sections":[{"id":"Verse 1","type":"verse","label":"Verse 1","lyrics":["Line one"]}],"arrangement":["Verse 1"]},path)
+            s2=a.auto_queue_submission("acc2","church2","bulk-2",{"title":"Bulk Song 2","artist":"B","language":"Tagalog","sections":[{"id":"Chorus 1","type":"chorus","label":"Chorus","lyrics":["Line two"]}],"arrangement":["Chorus 1"]},path)
+            with a.connect(path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                approved,skipped=a.review_bulk(db,[s1["submission_id"],s2["submission_id"]],"approve")
+                self.assertEqual(approved,2)
+                self.assertEqual(skipped,0)
+                pkg=a.export_master_package(db)
+                self.assertEqual(pkg["song_count"],2)
+                self.assertEqual(pkg["counts"]["Cebuano"],1)
+                self.assertEqual(pkg["counts"]["Tagalog"],1)

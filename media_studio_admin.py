@@ -3,7 +3,9 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import re
+import secrets
 import sqlite3
 import uuid
 from pathlib import Path
@@ -13,6 +15,7 @@ import media_studio_lyrics as library
 
 KEY = re.compile(r"[A-Za-z0-9_-]{1,80}")
 HEADER = re.compile(r"\[([A-Za-z0-9_-]{1,80})\s*\|\s*([a-z]{1,30})\s*\|\s*([^\]\r\n]{1,100})\]")
+DRIVE_BACKUP_FOLDER_ID = os.getenv("MEDIA_STUDIO_BACKUP_DRIVE_FOLDER_ID") or "1dk3KGvzfVnNhnORu9obIFl3NZCitJlbV"
 
 
 def now():
@@ -283,6 +286,97 @@ def review(db,sid,decision,target="",expected="",note=""):
     return result
 
 
+def review_bulk(db,sids,decision="approve",note=""):
+    if decision not in ("approve","reject"):
+        raise ValueError("Unsupported bulk review decision.")
+    if not isinstance(sids,list) or not sids:
+        raise ValueError("Select at least one song first.")
+    approved,skipped=0,0
+    seen=set()
+    for sid in sids[:100]:
+        if not isinstance(sid,str) or not sid or sid in seen:
+            continue
+        seen.add(sid)
+        row=db.execute("SELECT state FROM media_submissions WHERE id=?",(sid,)).fetchone()
+        if not row or row["state"]!="pending":
+            skipped+=1
+            continue
+        review(db,sid,decision,note=note)
+        approved+=1
+    return approved,skipped
+
+
+def export_master_package(db):
+    groups={lang:[] for lang in library.LANGUAGES}
+    rows=db.execute("SELECT language,payload FROM media_songs ORDER BY language,title_key,song_id").fetchall()
+    for row in rows:
+        lang=row["language"]
+        if lang in groups:
+            groups[lang].append(json.loads(row["payload"]))
+    stamp=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    master_name=f"master_lyrics_{stamp}.json"
+    manifest_name=f"manifest_{stamp}.json"
+    master_raw=json.dumps({"schemaVersion":1,"exportedAt":now(),"songsByLanguage":groups},ensure_ascii=False,separators=(",",":")).encode("utf-8")
+    counts={lang:len(groups[lang]) for lang in library.LANGUAGES}
+    total=sum(counts.values())
+    manifest_obj={
+        "manifestVersion":1,
+        "lyricsSchemaVersion":1,
+        "release":f"backup-{stamp}",
+        "files":{
+            master_name:{
+                "sizeBytes":len(master_raw),
+                "sha256":hashlib.sha256(master_raw).hexdigest(),
+                "songCount":total,
+                "languages":counts,
+            }
+        },
+    }
+    manifest_raw=json.dumps(manifest_obj,ensure_ascii=False,indent=2).encode("utf-8")
+    return {"stamp":stamp,"song_count":total,"counts":counts,"master_name":master_name,"master_raw":master_raw,"manifest_name":manifest_name,"manifest_raw":manifest_raw}
+
+
+def _upload_drive_json(session_http,folder_id,filename,data):
+    boundary="iowo_backup_"+secrets.token_hex(12)
+    metadata=json.dumps({"name":filename,"parents":[folder_id],"mimeType":"application/json"})
+    body=(
+        "--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+metadata+
+        "\r\n--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+    ).encode("utf-8")+data+("\r\n--"+boundary+"--\r\n").encode("utf-8")
+    resp=session_http.post(
+        "https://www.googleapis.com/upload/drive/v3/files",
+        params={"uploadType":"multipart","fields":"id,name,webViewLink","supportsAllDrives":"true"},
+        headers={"Content-Type":"multipart/related; boundary="+boundary},
+        data=body,
+        timeout=60,
+    )
+    if resp.status_code>=400:
+        detail=resp.text[:240]
+        raise ValueError(f"Google Drive upload failed (HTTP {resp.status_code}). Ensure the service account has Editor access to folder {folder_id}. {detail}")
+    return resp.json()
+
+
+def backup_lyrics_to_drive(path=None,folder_id=None):
+    target_folder=(folder_id or DRIVE_BACKUP_FOLDER_ID).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,120}",target_folder):
+        raise ValueError("Invalid Google Drive backup folder ID.")
+    with connect(path) as db:
+        pkg=export_master_package(db)
+    from google.auth.transport.requests import AuthorizedSession
+    from runtime_config import google_credentials
+    creds=google_credentials("service_account.json",scopes=["https://www.googleapis.com/auth/drive"])
+    with AuthorizedSession(creds) as http:
+        master_res=_upload_drive_json(http,target_folder,pkg["master_name"],pkg["master_raw"])
+        manifest_res=_upload_drive_json(http,target_folder,pkg["manifest_name"],pkg["manifest_raw"])
+    return {
+        "song_count":pkg["song_count"],
+        "counts":pkg["counts"],
+        "folder_id":target_folder,
+        "master_file":master_res.get("name",pkg["master_name"]),
+        "manifest_file":manifest_res.get("name",pkg["manifest_name"]),
+    }
+
+
 def section_text(song):
     return "\n\n".join("["+s["id"]+"|"+s["type"]+"|"+s["label"]+"]\n"+"\n".join(s["lyrics"]) for s in song.get("sections",[]))
 
@@ -382,6 +476,34 @@ def register_admin(app,guard,session):
                 db.execute("BEGIN IMMEDIATE")
                 pub=push_all_databases(db)
             flash(f"Pushed {pub['published_count']} songs (Update #{pub['push_version']}) to all church databases. Connected IOWO Media Studio apps will automatically download new songs on startup.","success")
+        except ValueError as exc:
+            flash(str(exc),"error")
+        return redirect(url_for("media_studio_admin.index"))
+
+    @bp.post("/backup-drive")
+    def backup_drive():
+        try:
+            result=backup_lyrics_to_drive()
+            flash(f"Backed up {result['song_count']} songs to Google Drive ({result['master_file']} & {result['manifest_file']}).","success")
+        except Exception as exc:
+            flash(f"Google Drive backup failed: {exc}","error")
+        return redirect(url_for("media_studio_admin.index"))
+
+    @bp.post("/review-bulk")
+    def review_bulk_action():
+        sids=request.form.getlist("sid")
+        decision=request.form.get("decision","approve")
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                done_count,skipped=review_bulk(db,sids,decision=decision)
+            verb="Approved" if decision=="approve" else "Rejected"
+            msg=f"{verb} {done_count} selected song(s)."
+            if decision=="approve" and done_count>0:
+                msg+=" Click 'Push New Songs to All Databases' to publish them to all churches."
+            if skipped:
+                msg+=f" ({skipped} already reviewed.)"
+            flash(msg,"success")
         except ValueError as exc:
             flash(str(exc),"error")
         return redirect(url_for("media_studio_admin.index"))
