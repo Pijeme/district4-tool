@@ -64,3 +64,8 @@ class AdminTests(unittest.TestCase):
             man=sync.manifest(["English"],path)
             self.assertEqual(man["push_version"],1)
             self.assertTrue(bool(man["published_at"]))
+            # Desktop songs with spaces/parentheses in section IDs (e.g. "Verse 1", "Chorus (2)") normalize cleanly.
+            desktop_song={"title":"Pagkatam-is","artist":"","language":"Cebuano","sections":[{"id":"Verse 1","type":"verse","label":"Verse 1","lyrics":["Pagkatam-is sa imong saad"]},{"id":"Chorus (2)","type":"chorus","label":"Chorus","lyrics":["Musayaw, Musayaw"]}],"arrangement":["Verse 1","Chorus (2)"]}
+            q2=a.auto_queue_submission("acc1","church1","song-desktop-1",desktop_song,path)
+            self.assertTrue(q2["queued"])
+            self.assertEqual(q2["state"],"pending")

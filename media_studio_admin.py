@@ -57,26 +57,43 @@ def fields(song):
     sections, arrangement = song.get("sections"), song.get("arrangement")
     if not isinstance(sections,list) or not 1<=len(sections)<=100 or not isinstance(arrangement,list) or not 1<=len(arrangement)<=400:
         raise ValueError("Provide sections and a valid arrangement.")
-    cleaned, ids, size = [], set(), 0
-    for section in sections:
+    cleaned, ids, size, sid_map = [], set(), 0, {}
+    for idx, section in enumerate(sections):
         if not isinstance(section,dict):
             raise ValueError("Invalid section.")
-        sid = section.get("id")
+        raw_sid = section.get("id")
+        if not isinstance(raw_sid,str) or not raw_sid.strip() or len(raw_sid)>100:
+            raise ValueError("Section IDs must be unique, with a type and label.")
+        raw_sid = raw_sid.strip()
+        if raw_sid in sid_map:
+            raise ValueError("Section IDs must be unique, with a type and label.")
+        if KEY.fullmatch(raw_sid):
+            sid = raw_sid
+        else:
+            base = re.sub(r"[^A-Za-z0-9_-]+", "_", raw_sid).strip("_") or f"S{idx+1}"
+            base = base[:72]
+            sid = base
+            n = 2
+            while sid in ids:
+                sid = f"{base}_{n}"
+                n += 1
         raw_kind = section.get("type")
         kind = str(raw_kind).strip().lower() if isinstance(raw_kind,str) and raw_kind.strip() else "verse"
         raw_label = section.get("label")
-        label = raw_label.strip() if isinstance(raw_label,str) and raw_label.strip() else (str(sid) if isinstance(sid,str) else "")
+        label = raw_label.strip() if isinstance(raw_label,str) and raw_label.strip() else raw_sid
         lines = section.get("lyrics")
-        if not isinstance(sid,str) or not KEY.fullmatch(sid) or sid in ids or not re.fullmatch("[a-z0-9_-]{1,30}",kind) or not label or len(label)>100:
+        if sid in ids or not re.fullmatch("[a-z0-9_-]{1,30}",kind) or not label or len(label)>100:
             raise ValueError("Section IDs must be unique, with a type and label.")
         if not isinstance(lines,list) or len(lines)>200 or not all(isinstance(line,str) and len(line)<=500 and "\n" not in line and "\r" not in line for line in lines):
             raise ValueError("Invalid lyric lines.")
         size += sum(len(line) for line in lines)
         ids.add(sid)
+        sid_map[raw_sid] = sid
         cleaned.append({"id":sid,"type":kind,"label":label,"lyrics":lines})
-    if size>40000 or size==0 or not all(isinstance(x,str) and x in ids for x in arrangement):
+    mapped_arrangement = [sid_map[x.strip()] for x in arrangement if isinstance(x,str) and x.strip() in sid_map]
+    if size>40000 or size==0 or len(mapped_arrangement)!=len(arrangement):
         raise ValueError("Lyrics or arrangement are invalid.")
-    return {"title":title.strip(),"artist":artist.strip() or "Unknown Artist","language":lang,"sections":cleaned,"arrangement":arrangement}
+    return {"title":title.strip(),"artist":artist.strip() or "Unknown Artist","language":lang,"sections":cleaned,"arrangement":mapped_arrangement}
 
 
 def build_song(value, previous=None):

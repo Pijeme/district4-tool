@@ -479,6 +479,7 @@ def register_media_studio_routes(app, owner):
         key=g.studio_profile["account_id"]
         username=g.studio_profile["username"]
         saved_personal,queued_review,skipped_identical=0,0,0
+        saved_ids=[]
         errors=[]
         now_ts=int(time.time())
         validated=[]
@@ -519,6 +520,7 @@ def register_media_studio_routes(app, owner):
                 row=db.execute("SELECT version,payload,deleted FROM workspace_records WHERE account_key=? AND category='personal_songs' AND record_id=?",(key,sid)).fetchone()
                 if row and not row["deleted"] and row["payload"]==encoded:
                     saved_personal+=1
+                    saved_ids.append(sid)
                     continue
                 count,total=db.execute("SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM workspace_records WHERE account_key=?",(key,)).fetchone()
                 if (not row and count>=5000) or total-(len(row["payload"].encode("utf-8")) if row else 0)+size>25*1024*1024:
@@ -528,6 +530,7 @@ def register_media_studio_routes(app, owner):
                 mutation="auto_"+hashlib.sha256((sid+"|"+encoded).encode("utf-8")).hexdigest()[:32]
                 db.execute("INSERT OR REPLACE INTO workspace_records VALUES(?,?,?,?,?,?,?,0)",(key,"personal_songs",sid,next_ver,now_ts,encoded,mutation))
                 saved_personal+=1
+                saved_ids.append(sid)
         # Step 2: Queue genuinely new/changed songs for owner side-by-side review before merging to Master DB.
         for sid,cleaned,_encoded in validated:
             try:
@@ -539,7 +542,7 @@ def register_media_studio_routes(app, owner):
             except ValueError:
                 # Master Lyrics DB may not be initialized yet; personal DB save already succeeded.
                 pass
-        return jsonify(ok=True,saved_personal=saved_personal,queued_review=queued_review,skipped_identical=skipped_identical,errors=errors)
+        return jsonify(ok=True,saved_personal=saved_personal,saved_ids=saved_ids,queued_review=queued_review,skipped_identical=skipped_identical,errors=errors)
 
     @api.post("/lyrics/submission-status")
     def submission_status():
