@@ -33,6 +33,7 @@ def ensure_tables(db):
     db.execute("CREATE TABLE IF NOT EXISTS media_song_history (id INTEGER PRIMARY KEY AUTOINCREMENT, song_id TEXT NOT NULL, action TEXT NOT NULL, before_json TEXT, after_json TEXT NOT NULL, changed TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS media_submissions (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, username TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, payload_hash TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL, reviewed TEXT, result_song_id TEXT, note TEXT NOT NULL DEFAULT '', UNIQUE(account_id,request_id))")
     db.execute("CREATE INDEX IF NOT EXISTS media_submissions_state ON media_submissions(state,created)")
+    db.execute("CREATE TABLE IF NOT EXISTS media_publish_state (id INTEGER PRIMARY KEY CHECK(id=1), published_revision TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL DEFAULT '', published_count INTEGER NOT NULL DEFAULT 0, push_version INTEGER NOT NULL DEFAULT 0)")
 
 
 @contextmanager
@@ -60,14 +61,19 @@ def fields(song):
     for section in sections:
         if not isinstance(section,dict):
             raise ValueError("Invalid section.")
-        sid, kind, label, lines = (section.get(k) for k in ("id","type","label","lyrics"))
-        if not isinstance(sid,str) or not KEY.fullmatch(sid) or sid in ids or not isinstance(kind,str) or not re.fullmatch("[a-z]{1,30}",kind) or not isinstance(label,str) or not label.strip() or len(label)>100:
+        sid = section.get("id")
+        raw_kind = section.get("type")
+        kind = str(raw_kind).strip().lower() if isinstance(raw_kind,str) and raw_kind.strip() else "verse"
+        raw_label = section.get("label")
+        label = raw_label.strip() if isinstance(raw_label,str) and raw_label.strip() else (str(sid) if isinstance(sid,str) else "")
+        lines = section.get("lyrics")
+        if not isinstance(sid,str) or not KEY.fullmatch(sid) or sid in ids or not re.fullmatch("[a-z0-9_-]{1,30}",kind) or not label or len(label)>100:
             raise ValueError("Section IDs must be unique, with a type and label.")
         if not isinstance(lines,list) or len(lines)>200 or not all(isinstance(line,str) and len(line)<=500 and "\n" not in line and "\r" not in line for line in lines):
             raise ValueError("Invalid lyric lines.")
         size += sum(len(line) for line in lines)
         ids.add(sid)
-        cleaned.append({"id":sid,"type":kind,"label":label.strip(),"lyrics":lines})
+        cleaned.append({"id":sid,"type":kind,"label":label,"lyrics":lines})
     if size>40000 or size==0 or not all(isinstance(x,str) and x in ids for x in arrangement):
         raise ValueError("Lyrics or arrangement are invalid.")
     return {"title":title.strip(),"artist":artist.strip() or "Unknown Artist","language":lang,"sections":cleaned,"arrangement":arrangement}
@@ -145,6 +151,84 @@ def submission_status(account_id,sid,path=None):
     with connect(path) as db:
         row=db.execute("SELECT id,state,result_song_id,note FROM media_submissions WHERE account_id=? AND id=?",(account_id,sid)).fetchone()
         return dict(row) if row else None
+
+
+def catalog_digest(db):
+    rows=db.execute("SELECT song_id,language,payload FROM media_songs ORDER BY song_id").fetchall()
+    songs=[{"song_id":r["song_id"],"language":r["language"],"revision":hashlib.sha256(r["payload"].encode("utf-8")).hexdigest()} for r in rows]
+    digest=hashlib.sha256(json.dumps(songs,ensure_ascii=False,separators=(",",":"),sort_keys=True).encode()).hexdigest()
+    return digest,len(songs)
+
+
+def publish_status(db):
+    digest,count=catalog_digest(db)
+    row=db.execute("SELECT published_revision,published_at,published_count,push_version FROM media_publish_state WHERE id=1").fetchone()
+    if not row:
+        return {"current_count":count,"current_revision":digest,"published_count":0,"published_revision":"","published_at":"","push_version":0,"has_unpublished_changes":count>0}
+    return {
+        "current_count":count,
+        "current_revision":digest,
+        "published_count":row["published_count"],
+        "published_revision":row["published_revision"],
+        "published_at":row["published_at"],
+        "push_version":row["push_version"],
+        "has_unpublished_changes":row["published_revision"]!=digest,
+    }
+
+
+def push_all_databases(db):
+    from media_studio_sync import set_sharing
+    set_sharing(db,True)
+    digest,count=catalog_digest(db)
+    row=db.execute("SELECT push_version FROM media_publish_state WHERE id=1").fetchone()
+    next_version=(row["push_version"] if row else 0)+1
+    stamp=now()
+    db.execute(
+        "INSERT INTO media_publish_state(id,published_revision,published_at,published_count,push_version) VALUES (1,?,?,?,?) "
+        "ON CONFLICT(id) DO UPDATE SET published_revision=excluded.published_revision,published_at=excluded.published_at,published_count=excluded.published_count,push_version=excluded.push_version",
+        (digest,stamp,count,next_version),
+    )
+    return publish_status(db)
+
+
+def _song_content_signature(song):
+    return canonical(fields(song))
+
+
+def auto_queue_submission(account_id,username,song_id,value,path=None):
+    cleaned=fields(value)
+    payload=canonical(cleaned)
+    digest=hashlib.sha256(payload.encode()).hexdigest()
+    with connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        # 1. Skip if identical to an existing song in Master DB (by song_id or by normalized title + language).
+        if isinstance(song_id,str) and song_id:
+            existing=get(db,song_id)
+            if existing:
+                try:
+                    if _song_content_signature(existing)==payload:
+                        return {"state":"identical","queued":False,"submission_id":None}
+                except ValueError:
+                    pass
+        tkey=library.normalized(cleaned["title"])
+        for row in db.execute("SELECT payload FROM media_songs WHERE title_key=? AND language=?",(tkey,cleaned["language"])).fetchall():
+            try:
+                if _song_content_signature(json.loads(row["payload"]))==payload:
+                    return {"state":"identical","queued":False,"submission_id":None}
+            except ValueError:
+                pass
+        # 2. Skip if this account already submitted this exact payload before (any state).
+        dup=db.execute("SELECT id,state FROM media_submissions WHERE account_id=? AND payload_hash=? LIMIT 1",(account_id,digest)).fetchone()
+        if dup:
+            return {"state":dup["state"],"queued":False,"submission_id":dup["id"]}
+        # 3. Respect pending submission cap gracefully.
+        if db.execute("SELECT count(*) FROM media_submissions WHERE account_id=? AND state='pending'",(account_id,)).fetchone()[0]>=100:
+            return {"state":"limit","queued":False,"submission_id":None}
+        req_id="auto_"+hashlib.sha256((str(song_id or "")+"|"+digest).encode()).hexdigest()[:32]
+        sid=str(uuid.uuid4())
+        db.execute("INSERT INTO media_submissions(id,account_id,username,request_id,payload,payload_hash,created) VALUES (?,?,?,?,?,?,?)",
+                   (sid,account_id,username,req_id,payload,digest,now()))
+        return {"state":"pending","queued":True,"submission_id":sid}
 
 
 def review(db,sid,decision,target="",expected="",note=""):
@@ -234,13 +318,41 @@ def register_admin(app,guard,session):
                 songs=db.execute("SELECT song_id,title,artist,language FROM media_songs"+where+" ORDER BY title_key,song_id LIMIT 50 OFFSET ?",[*params,(page-1)*50]).fetchall()
                 artists=db.execute("SELECT artist_key,min(artist) AS artist FROM media_songs GROUP BY artist_key ORDER BY artist_key").fetchall()
                 pending=db.execute("SELECT id,username,created,payload FROM media_submissions WHERE state='pending' ORDER BY created LIMIT 100").fetchall()
-                queue=[dict(id=r["id"],username=r["username"],created=r["created"],title=json.loads(r["payload"])["title"]) for r in pending]
+                queue=[]
+                for r in pending:
+                    p=json.loads(r["payload"])
+                    tkey=library.normalized(p["title"])
+                    match_row=db.execute("SELECT song_id,title FROM media_songs WHERE title_key=? AND language=? LIMIT 1",(tkey,p["language"])).fetchone()
+                    if not match_row:
+                        match_row=db.execute("SELECT song_id,title FROM media_songs WHERE title_key=? LIMIT 1",(tkey,)).fetchone()
+                    queue.append(dict(
+                        id=r["id"],
+                        username=r["username"],
+                        created=r["created"],
+                        title=p["title"],
+                        artist=p.get("artist",""),
+                        language=p.get("language",""),
+                        has_existing=bool(match_row),
+                        existing_title=match_row["title"] if match_row else "",
+                    ))
                 count=db.execute("SELECT count(*) FROM media_submissions WHERE state='pending'").fetchone()[0]
                 from media_studio_sync import sharing_enabled
                 sharing=sharing_enabled(db)
-            return render(view="index",songs=songs,artists=artists,queue=queue,pending_count=count,sharing=sharing,q=q,language=lang,artist=artist,total=total,page=page)
+                pub=publish_status(db)
+            return render(view="index",songs=songs,artists=artists,queue=queue,pending_count=count,sharing=sharing,pub=pub,q=q,language=lang,artist=artist,total=total,page=page)
         except ValueError as e:
-            return render(view="index",error=str(e),songs=[],artists=[],queue=[],pending_count=0,q=q,language=lang,artist=artist,total=0,page=1)
+            return render(view="index",error=str(e),songs=[],artists=[],queue=[],pending_count=0,pub=None,q=q,language=lang,artist=artist,total=0,page=1)
+
+    @bp.post("/push")
+    def push_all():
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                pub=push_all_databases(db)
+            flash(f"Pushed {pub['published_count']} songs (Update #{pub['push_version']}) to all church databases. Connected IOWO Media Studio apps will automatically download new songs on startup.","success")
+        except ValueError as exc:
+            flash(str(exc),"error")
+        return redirect(url_for("media_studio_admin.index"))
 
     @bp.post("/sharing")
     def sharing():

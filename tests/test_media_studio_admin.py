@@ -30,3 +30,37 @@ class AdminTests(unittest.TestCase):
                 self.assertIsNotNone(a.get(db,new))
                 self.assertEqual(db.execute("SELECT count(*) FROM media_song_history").fetchone()[0],2)
             self.assertEqual(a.submission_status("account",sub["submission_id"],path)["state"],"approved")
+
+    def test_auto_queue_and_push_all_databases(self):
+        import media_studio_sync as sync
+        with tempfile.TemporaryDirectory() as d:
+            path=str(Path(d)/"lyrics.db")
+            manifest,raw=fixture()
+            m.install_import(manifest,raw,path)
+            with a.connect(path) as db:
+                existing=a.get(db,"stable-id")
+            # Identical song is skipped from review queue.
+            same=a.auto_queue_submission("acc1","church1","stable-id",existing,path)
+            self.assertFalse(same["queued"])
+            self.assertEqual(same["state"],"identical")
+            # Modified song is queued for side-by-side review, and duplicate upload is deduplicated.
+            edited=dict(existing,sections=[{"id":"V1","type":"verse","label":"Verse 1","lyrics":["Updated chorus line"]}],arrangement=["V1"])
+            queued=a.auto_queue_submission("acc1","church1","stable-id",edited,path)
+            self.assertTrue(queued["queued"])
+            self.assertEqual(queued["state"],"pending")
+            again=a.auto_queue_submission("acc1","church1","stable-id",edited,path)
+            self.assertFalse(again["queued"])
+            self.assertEqual(again["submission_id"],queued["submission_id"])
+            # Retaining new lyrics overwrites Master DB and marks unpublished changes.
+            with a.connect(path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                a.review(db,queued["submission_id"],"replace","stable-id",a.revision(existing))
+                status_before=a.publish_status(db)
+                self.assertTrue(status_before["has_unpublished_changes"])
+                pushed=a.push_all_databases(db)
+                self.assertEqual(pushed["push_version"],1)
+                self.assertFalse(pushed["has_unpublished_changes"])
+                self.assertEqual(pushed["published_count"],status_before["current_count"])
+            man=sync.manifest(["English"],path)
+            self.assertEqual(man["push_version"],1)
+            self.assertTrue(bool(man["published_at"]))

@@ -79,7 +79,12 @@ def manifest(languages=None,path=None):
         rows=db.execute("SELECT song_id,language,payload FROM media_songs WHERE language IN ("+placeholders+") ORDER BY song_id",langs)
         songs=[{"song_id":row["song_id"],"language":row["language"],"revision":revision(row["payload"])} for row in rows]
         digest=hashlib.sha256(json.dumps([langs,songs],ensure_ascii=False,separators=(",",":"),sort_keys=True).encode()).hexdigest()
-        return {"schema_version":1,"catalog_revision":digest,"languages":langs,"songs":songs,"counts":{lang:sum(s["language"]==lang for s in songs) for lang in langs}}
+        push_version,published_at=0,""
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_publish_state'").fetchone():
+            pub=db.execute("SELECT push_version,published_at FROM media_publish_state WHERE id=1").fetchone()
+            if pub:
+                push_version,published_at=int(pub["push_version"]),str(pub["published_at"] or "")
+        return {"schema_version":1,"catalog_revision":digest,"push_version":push_version,"published_at":published_at,"languages":langs,"songs":songs,"counts":{lang:sum(s["language"]==lang for s in songs) for lang in langs}}
 
 
 def download(languages,items,path=None):

@@ -2,7 +2,7 @@
 {% block title %}Master Lyrics Manager{% endblock %}
 {% block content %}
 <style>
-.ml{max-width:1100px;margin:16px auto;padding:15px;line-height:1.5}.ml-panel{border:1px solid #81928e66;border-radius:12px;margin:14px 0;padding:15px}.ml-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ml label{display:block;margin:10px 0}.ml input,.ml select,.ml textarea{max-width:100%;box-sizing:border-box}.ml textarea{width:100%;min-height:120px}.ml table{width:100%;border-collapse:collapse}.ml td,.ml th{border-bottom:1px solid #81928e55;padding:8px;text-align:left}.ml pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.ml button{margin:5px 0}.ml-scroll{overflow-x:auto}@media(max-width:680px){.ml-grid{grid-template-columns:1fr}}
+.ml{max-width:1160px;margin:16px auto;padding:15px;line-height:1.5}.ml-panel{border:1px solid #81928e66;border-radius:12px;margin:14px 0;padding:15px}.ml-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.ml label{display:block;margin:10px 0}.ml input,.ml select,.ml textarea{max-width:100%;box-sizing:border-box}.ml textarea{width:100%;min-height:120px}.ml table{width:100%;border-collapse:collapse}.ml td,.ml th{border-bottom:1px solid #81928e55;padding:8px;text-align:left}.ml pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:#0f172a0d;padding:12px;border-radius:8px;border:1px solid #81928e44;margin:8px 0}.ml button{margin:5px 6px 5px 0;cursor:pointer}.ml-scroll{overflow-x:auto}.ml-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.82em;font-weight:600}.ml-badge-match{background:#f59e0b26;color:#b45309;border:1px solid #f59e0b66}.ml-badge-new{background:#10b98124;color:#047857;border:1px solid #10b98166}.ml-badge-ready{background:#2563eb22;color:#1d4ed8;border:1px solid #2563eb55}.ml-card{border:1px solid #81928e55;border-radius:10px;padding:12px}.ml-card-new{border-color:#10b98188}.ml-card-old{border-color:#f59e0b88}.ml-btn-primary{background:#059669;color:#fff;border:1px solid #047857;padding:8px 14px;border-radius:8px;font-weight:600}.ml-btn-secondary{background:#475569;color:#fff;border:1px solid #334155;padding:8px 14px;border-radius:8px;font-weight:600}.ml-btn-push{background:#2563eb;color:#fff;border:1px solid #1d4ed8;padding:9px 16px;border-radius:8px;font-weight:600}@media(max-width:740px){.ml-grid{grid-template-columns:1fr}}
 </style>
 <section class="ml">
 <p><a href="{{ url_for('media_studio_developer_page') }}">Media Studio Developer</a> · <a href="{{ url_for('media_studio_admin.index') }}">Master Lyrics</a></p>
@@ -11,11 +11,49 @@
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if view == 'index' %}
 {% if sharing is defined %}
-<div class="ml-panel"><h2>Church sharing: {{ 'Enabled' if sharing else 'Paused' }}</h2><p>All Master Lyrics songs are available to activated church accounts when enabled. Google Drive stays private. Ensure you have the necessary rights to distribute the lyrics. Pausing stops new downloads but cannot remotely remove existing offline copies.</p><form method="post" action="{{ url_for('media_studio_admin.sharing') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button name="enabled" value="{{ '0' if sharing else '1' }}">{{ 'Pause sharing' if sharing else 'Enable sharing' }}</button></form></div>
+<div class="ml-panel">
+<h2>Push Master Lyrics to All Church Databases</h2>
+<p>
+  <strong>Main Database:</strong> {{ total }} songs ·
+  <strong>Church sharing:</strong> {{ 'Enabled' if sharing else 'Paused' }}
+  {% if pub %}
+    · <strong>Last push:</strong> {% if pub.published_at %}Update #{{ pub.push_version }} ({{ pub.published_at[:19].replace('T',' ') }} UTC · {{ pub.published_count }} songs){% else %}Not pushed yet{% endif %}
+    {% if pub.has_unpublished_changes %}<span class="ml-badge ml-badge-match">New songs / edits ready to push</span>{% else %}<span class="ml-badge ml-badge-new">All databases up to date</span>{% endif %}
+  {% endif %}
+</p>
+<p>Click <strong>Push New Songs to All Databases</strong> after reviewing uploaded songs. Every connected IOWO Media Studio laptop will automatically download the newly approved songs on startup (while keeping each church's own personal songs safe).</p>
+<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+  <form method="post" action="{{ url_for('media_studio_admin.push_all') }}" style="margin:0">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <button type="submit" class="ml-btn-push">Push New Songs to All Databases</button>
+  </form>
+  <form method="post" action="{{ url_for('media_studio_admin.sharing') }}" style="margin:0">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <button name="enabled" value="{{ '0' if sharing else '1' }}">{{ 'Pause sharing' if sharing else 'Enable sharing' }}</button>
+  </form>
+</div>
+</div>
 {% endif %}
 <div class="ml-panel">
-<h2>Pending submissions ({{ pending_count }})</h2>
-{% for row in queue %}<p><a href="{{ url_for('media_studio_admin.review_page',sid=row.id) }}">{{ row.title }}</a> — {{ row.username }} · {{ row.created }}</p>{% else %}<p>No pending submissions.</p>{% endfor %}
+<h2>Uploaded Songs Waiting for Review ({{ pending_count }})</h2>
+<p>Songs uploaded from churches are saved in their <strong>Personal Database</strong> first. Review them side-by-side here before merging into the Master Database.</p>
+{% if queue %}
+<div class="ml-scroll"><table>
+<thead><tr><th>Song Title</th><th>Artist</th><th>Language</th><th>Uploaded By</th><th>Database Check</th><th>Action</th></tr></thead>
+<tbody>
+{% for row in queue %}
+<tr>
+  <td><strong>{{ row.title }}</strong></td>
+  <td>{{ row.artist }}</td>
+  <td>{{ row.language }}</td>
+  <td>{{ row.username }}<br><small>{{ row.created[:19].replace('T',' ') }}</small></td>
+  <td>{% if row.has_existing %}<span class="ml-badge ml-badge-match">Already in Master DB</span>{% else %}<span class="ml-badge ml-badge-new">New Song</span>{% endif %}</td>
+  <td><a href="{{ url_for('media_studio_admin.review_page',sid=row.id) }}"><strong>Review Side-by-Side →</strong></a></td>
+</tr>
+{% endfor %}
+</tbody>
+</table></div>
+{% else %}<p>No pending uploaded songs.</p>{% endif %}
 {% if pending_count > 100 %}<p>Showing the oldest 100; review these to see more.</p>{% endif %}
 </div>
 <div class="ml-panel">
@@ -49,21 +87,43 @@
 </div>
 {% elif view == 'review' %}
 <div class="ml-panel">
-<h2>{{ song.title }} — {{ submission.state }}</h2>
-<p>Submitted by {{ submission.username }} · {{ song.artist }} · {{ song.language }}</p>
+<h2>Side-by-Side Review: {{ song.title }} <span class="ml-badge {{ 'ml-badge-match' if existing else 'ml-badge-new' }}">{{ 'Already in Master DB' if existing else 'Brand New Song' }}</span></h2>
+<p>Uploaded by <strong>{{ submission.username }}</strong> · {{ song.artist }} · {{ song.language }} · Status: <strong>{{ submission.state }}</strong></p>
 {% if candidates %}
-<form method="get"><label>Compare with existing song <select name="target">{% for c in candidates %}<option value="{{ c.song_id }}" {% if target==c.song_id %}selected{% endif %}>{{ c.title }} — {{ c.artist }} (title {{ c.title_score }}%, lyrics {{ c.lyric_score }}%)</option>{% endfor %}</select></label><button type="submit">Compare</button></form>
-{% else %}<p>No automatic candidates. This does not prove uniqueness.</p>{% endif %}
-<div class="ml-grid"><div><h3>Submitted version</h3><pre>{{ sections }}</pre><p>Arrangement: {{ song.arrangement|join(', ') }}</p></div>
-<div><h3>Existing version</h3>{% if existing %}<strong>{{ existing.title }} — {{ existing.artist }}</strong><pre>{{ existing_sections }}</pre><p>Arrangement: {{ existing.arrangement|join(', ') }}</p>{% else %}<p>No selected song.</p>{% endif %}</div></div>
+<form method="get"><label>Compare against existing Master Database song: <select name="target">{% for c in candidates %}<option value="{{ c.song_id }}" {% if target==c.song_id %}selected{% endif %}>{{ c.title }} — {{ c.artist }} (title {{ c.title_score }}%, lyrics {{ c.lyric_score }}%)</option>{% endfor %}</select></label><button type="submit">Load Comparison</button></form>
+{% else %}<p>No matching song found in the Master Database. This looks like a brand new song.</p>{% endif %}
+<div class="ml-grid">
+  <div class="ml-card ml-card-new">
+    <h3>New Uploaded Lyrics <span class="ml-badge ml-badge-new">From {{ submission.username }}</span></h3>
+    <p><strong>{{ song.title }}</strong> — {{ song.artist }} ({{ song.language }})</p>
+    <pre>{{ sections }}</pre>
+    <p><strong>Arrangement:</strong> {{ song.arrangement|join(', ') }}</p>
+  </div>
+  <div class="ml-card ml-card-old">
+    <h3>Existing Master Database Lyrics {% if existing %}<span class="ml-badge ml-badge-match">Current Main DB</span>{% endif %}</h3>
+    {% if existing %}
+      <p><strong>{{ existing.title }}</strong> — {{ existing.artist }} ({{ existing.language }})</p>
+      <pre>{{ existing_sections }}</pre>
+      <p><strong>Arrangement:</strong> {{ existing.arrangement|join(', ') }}</p>
+    {% else %}
+      <p><em>No existing song in Master Database.</em></p>
+    {% endif %}
+  </div>
+</div>
 {% if submission.state=='pending' %}
-<form method="post">
+<form method="post" style="margin-top:14px">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="revision" value="{{ rev }}">
-<label>Review note <input name="note" maxlength="500"></label>
-<button name="decision" value="approve">Approve as separate song</button>
-{% if existing %}<button name="decision" value="replace" onclick="return confirm('Replace selected existing song content, keeping its ID?')">Merge by using submitted version</button>{% endif %}
-<button name="decision" value="reject">Reject</button>
-</form><p>Approval adds the song to Master Lyrics and follows the global church sharing setting. Verify the rights before approval. A merge keeps the existing ID and stores the previous version in history.</p>
+<label>Review note (optional) <input name="note" maxlength="500" style="width:100%"></label>
+{% if existing %}
+  <button name="decision" value="replace" class="ml-btn-primary" onclick="return confirm('Retain the NEW uploaded lyrics and overwrite the existing Master Database song? (The old version will be saved in history.)')">Retain New Lyrics (Update Master DB)</button>
+  <button name="decision" value="reject" class="ml-btn-secondary">Retain Old Lyrics (Keep Existing)</button>
+  <button name="decision" value="approve">Keep Both (Add as Separate Song)</button>
+{% else %}
+  <button name="decision" value="approve" class="ml-btn-primary">Approve &amp; Add to Master DB</button>
+  <button name="decision" value="reject" class="ml-btn-secondary">Reject (Keep in Uploader's Personal DB Only)</button>
+{% endif %}
+</form>
+<p><small>After reviewing, click <strong>Push New Songs to All Databases</strong> on the Master Lyrics page to publish your updates to all churches. Choosing "Retain Old Lyrics" keeps the uploader's personal copy safe in their own personal database without changing the Master Database.</small></p>
 {% endif %}</div>
 {% endif %}
 </section>
