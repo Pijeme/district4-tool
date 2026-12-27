@@ -69,3 +69,11 @@ class AdminTests(unittest.TestCase):
             q2=a.auto_queue_submission("acc1","church1","song-desktop-1",desktop_song,path)
             self.assertTrue(q2["queued"])
             self.assertEqual(q2["state"],"pending")
+            # Deleting a song removes it from Master DB and stays deleted across Drive refreshes.
+            with a.connect(path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                a.delete_song(db,"stable-id")
+                self.assertIsNone(a.get(db,"stable-id"))
+            m.install_import(manifest,raw,path)
+            with a.connect(path) as db:
+                self.assertIsNone(a.get(db,"stable-id"))

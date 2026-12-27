@@ -2,7 +2,7 @@
 {% block title %}Master Lyrics Manager{% endblock %}
 {% block content %}
 <style>
-.ml{max-width:1160px;margin:16px auto;padding:15px;line-height:1.5}.ml-panel{border:1px solid #81928e66;border-radius:12px;margin:14px 0;padding:15px}.ml-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.ml label{display:block;margin:10px 0}.ml input,.ml select,.ml textarea{max-width:100%;box-sizing:border-box}.ml textarea{width:100%;min-height:120px}.ml table{width:100%;border-collapse:collapse}.ml td,.ml th{border-bottom:1px solid #81928e55;padding:8px;text-align:left}.ml pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:#0f172a0d;padding:12px;border-radius:8px;border:1px solid #81928e44;margin:8px 0}.ml button{margin:5px 6px 5px 0;cursor:pointer}.ml-scroll{overflow-x:auto}.ml-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.82em;font-weight:600}.ml-badge-match{background:#f59e0b26;color:#b45309;border:1px solid #f59e0b66}.ml-badge-new{background:#10b98124;color:#047857;border:1px solid #10b98166}.ml-badge-ready{background:#2563eb22;color:#1d4ed8;border:1px solid #2563eb55}.ml-card{border:1px solid #81928e55;border-radius:10px;padding:12px}.ml-card-new{border-color:#10b98188}.ml-card-old{border-color:#f59e0b88}.ml-btn-primary{background:#059669;color:#fff;border:1px solid #047857;padding:8px 14px;border-radius:8px;font-weight:600}.ml-btn-secondary{background:#475569;color:#fff;border:1px solid #334155;padding:8px 14px;border-radius:8px;font-weight:600}.ml-btn-push{background:#2563eb;color:#fff;border:1px solid #1d4ed8;padding:9px 16px;border-radius:8px;font-weight:600}@media(max-width:740px){.ml-grid{grid-template-columns:1fr}}
+.ml{max-width:1160px;margin:16px auto;padding:15px;line-height:1.5}.ml-panel{border:1px solid #81928e66;border-radius:12px;margin:14px 0;padding:15px}.ml-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.ml label{display:block;margin:10px 0}.ml input,.ml select,.ml textarea{max-width:100%;box-sizing:border-box}.ml textarea{width:100%;min-height:120px}.ml table{width:100%;border-collapse:collapse}.ml td,.ml th{border-bottom:1px solid #81928e55;padding:8px;text-align:left}.ml pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:#0f172a0d;padding:12px;border-radius:8px;border:1px solid #81928e44;margin:8px 0}.ml button{margin:5px 6px 5px 0;cursor:pointer}.ml-scroll{overflow-x:auto}.ml-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.82em;font-weight:600}.ml-badge-match{background:#f59e0b26;color:#b45309;border:1px solid #f59e0b66}.ml-badge-new{background:#10b98124;color:#047857;border:1px solid #10b98166}.ml-badge-ready{background:#2563eb22;color:#1d4ed8;border:1px solid #2563eb55}.ml-card{border:1px solid #81928e55;border-radius:10px;padding:12px}.ml-card-new{border-color:#10b98188}.ml-card-old{border-color:#f59e0b88}.ml-btn-primary{background:#059669;color:#fff;border:1px solid #047857;padding:8px 14px;border-radius:8px;font-weight:600}.ml-btn-secondary{background:#475569;color:#fff;border:1px solid #334155;padding:8px 14px;border-radius:8px;font-weight:600}.ml-btn-push{background:#2563eb;color:#fff;border:1px solid #1d4ed8;padding:9px 16px;border-radius:8px;font-weight:600}.ml-btn-danger{background:#dc2626;color:#fff;border:1px solid #b91c1c;padding:4px 10px;border-radius:6px;font-size:0.85em;font-weight:600}@media(max-width:740px){.ml-grid{grid-template-columns:1fr}}
 </style>
 <section class="ml">
 <p><a href="{{ url_for('media_studio_developer_page') }}">Media Studio Developer</a> · <a href="{{ url_for('media_studio_admin.index') }}">Master Lyrics</a></p>
@@ -66,7 +66,7 @@
 <button type="submit">Search</button>
 </form>
 <div class="ml-scroll"><table><thead><tr><th>Title</th><th>Artist</th><th>Language</th><th></th></tr></thead><tbody>
-{% for s in songs %}<tr><td>{{ s.title }}</td><td>{{ s.artist }}</td><td>{{ s.language }}</td><td><a href="{{ url_for('media_studio_admin.editor',id=s.song_id) }}">View / edit</a></td></tr>{% else %}<tr><td colspan="4">No matching songs.</td></tr>{% endfor %}
+{% for s in songs %}<tr><td>{{ s.title }}</td><td>{{ s.artist }}</td><td>{{ s.language }}</td><td style="white-space:nowrap"><a href="{{ url_for('media_studio_admin.editor',id=s.song_id) }}">View / edit</a> <form method="post" action="{{ url_for('media_studio_admin.delete_action') }}" style="display:inline;margin-left:8px" onsubmit="return confirm('Delete {{ s.title|tojson }} from the Master Lyrics database?')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="id" value="{{ s.song_id }}"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="language" value="{{ language }}"><input type="hidden" name="artist" value="{{ artist }}"><input type="hidden" name="page" value="{{ page }}"><button type="submit" class="ml-btn-danger">Delete</button></form></td></tr>{% else %}<tr><td colspan="4">No matching songs.</td></tr>{% endfor %}
 </tbody></table></div>
 <p>{% if page>1 %}<a href="{{ url_for('media_studio_admin.index',q=q,language=language,artist=artist,page=page-1) }}">Previous</a> · {% endif %}Page {{ page }}{% if page*50<total %} · <a href="{{ url_for('media_studio_admin.index',q=q,language=language,artist=artist,page=page+1) }}">Next</a>{% endif %}</p>
 </div>
@@ -82,8 +82,14 @@
 <p>Use a heading like [V1|verse|Verse 1] or [C1|chorus|Chorus]. The three fields are section ID, type and display label.</p>
 <label>Arrangement (section IDs in singing order, comma separated)<input name="arrangement" required value="{{ arrangement }}" placeholder="V1, C1, V2, C1"></label>
 <p>Original source: {{ song.sourceUrl|default('Not recorded',true) }}</p>
-<button type="submit">Save song</button>
+<button type="submit" class="ml-btn-primary">Save song</button>
 </form>
+{% if sid %}
+<form method="post" action="{{ url_for('media_studio_admin.delete_action') }}" style="margin-top:12px" onsubmit="return confirm('Permanently remove this song from the Master Lyrics database?')">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="id" value="{{ sid }}">
+<button type="submit" class="ml-btn-danger" style="padding:8px 14px;font-size:0.95em">Delete song from Master DB</button>
+</form>
+{% endif %}
 </div>
 {% elif view == 'review' %}
 <div class="ml-panel">

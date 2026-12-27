@@ -34,6 +34,7 @@ def ensure_tables(db):
     db.execute("CREATE TABLE IF NOT EXISTS media_submissions (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, username TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, payload_hash TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL, reviewed TEXT, result_song_id TEXT, note TEXT NOT NULL DEFAULT '', UNIQUE(account_id,request_id))")
     db.execute("CREATE INDEX IF NOT EXISTS media_submissions_state ON media_submissions(state,created)")
     db.execute("CREATE TABLE IF NOT EXISTS media_publish_state (id INTEGER PRIMARY KEY CHECK(id=1), published_revision TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL DEFAULT '', published_count INTEGER NOT NULL DEFAULT 0, push_version INTEGER NOT NULL DEFAULT 0)")
+    db.execute("CREATE TABLE IF NOT EXISTS media_song_deletions (song_id TEXT PRIMARY KEY, title TEXT NOT NULL, deleted TEXT NOT NULL)")
 
 
 @contextmanager
@@ -123,6 +124,20 @@ def restore_overrides(db):
     ensure_tables(db)
     rows = db.execute("SELECT payload FROM media_song_overrides").fetchall()
     db.executemany("INSERT OR REPLACE INTO media_songs VALUES (?,?,?,?,?,?,?,?,?)",[song_row(json.loads(r[0])) for r in rows])
+    db.execute("DELETE FROM media_songs WHERE song_id IN (SELECT song_id FROM media_song_deletions)")
+
+
+def delete_song(db,sid):
+    previous = get(db,sid)
+    if not previous:
+        raise ValueError("Song was not found.")
+    stamp = now()
+    db.execute("DELETE FROM media_songs WHERE song_id=?",(sid,))
+    db.execute("DELETE FROM media_song_overrides WHERE song_id=?",(sid,))
+    db.execute("INSERT OR REPLACE INTO media_song_deletions(song_id,title,deleted) VALUES (?,?,?)",(sid,previous.get("title",""),stamp))
+    db.execute("INSERT INTO media_song_history(song_id,action,before_json,after_json,changed) VALUES (?,?,?,?,?)",
+               (sid,"delete",canonical(previous),"{}",stamp))
+    return previous
 
 
 def get(db,sid):
@@ -409,6 +424,22 @@ def register_admin(app,guard,session):
         except ValueError as e:
             value={k:request.form.get(k,"") for k in ("title","artist","language")}
             return render(view="edit",error=str(e),song=value,sid=sid,rev=expected,sections=request.form.get("sections",""),arrangement=request.form.get("arrangement","")),400
+
+    @bp.post("/song/delete")
+    def delete_action():
+        sid=request.form.get("id","")[:100]
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                removed=delete_song(db,sid)
+            flash(f"Removed '{removed.get('title','')}' from Master Lyrics. Click 'Push New Songs to All Databases' to update connected churches.","success")
+        except ValueError as exc:
+            flash(str(exc),"error")
+        return redirect(url_for("media_studio_admin.index",
+                                q=request.form.get("q","")[:200],
+                                language=request.form.get("language","")[:30],
+                                artist=request.form.get("artist","")[:300],
+                                page=request.form.get("page",1)))
 
     @bp.get("/review/<sid>")
     def review_page(sid):
