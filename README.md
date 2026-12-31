@@ -456,6 +456,19 @@ unchanged import does not duplicate records. Reading requests never create stora
 An optional absolute `BIBLE_ILLUSTRATIONS_DATABASE` overrides the default location;
 it must differ from the Bible Study, AI, application, and library database paths.
 
+The Pastor's Resources developer account can use **Add Sermon Illustration**
+and edit its own Custom Illustrations in Bible Study. Enter the title, topics,
+source credit, complete story, and optional Scripture recommendations (one
+reference/range and preaching application per line). Recommendations are
+editorial topic connections, not source-provided citations. They appear on the
+story and in Suggested Illustrations for their matched passages. Custom entries
+are searchable by title, topic, body and source credit and can be filtered as
+their own collection. Exact normalized-body duplicates are rejected.
+Custom entries keep stable IDs and are carried into each validated replacement
+database under the same inter-process lock; the original archive's required
+8,961 records and source validation remain unchanged. No ZIP replacement is
+needed. Ordinary readers can read the new entries but cannot add or edit them.
+
 The full Sermon Outlines and Sermon Illustrations tab names wrap onto two lines
 on mobile. The illustration tab has two choices: **Suggested Illustrations** follows the selected chapter,
 verse, or verse range, showing ten results and **See More** up to thirty total;

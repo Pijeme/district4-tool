@@ -2246,6 +2246,63 @@ class BibleStudyIntegrationTests(unittest.TestCase):
         self.login('Another reader',pastor=True)
         self.assertEqual(self.client.get(item['delete_url']).status_code,404)
 
+    def test_custom_illustration_admin_crud_search_recommendations_and_resync(self):
+        archive=self.illustration_fixture();path=Path(self.directory.name)/'sermon_illustrations.db'
+        self.app.config['BIBLE_ILLUSTRATIONS_DATABASE']=str(path)
+        url=self.base+'/api/illustrations/custom'
+        payload=dict(title='A listening heart',body_text='A unique teaching story.\n\nA second paragraph <script>literal</script>.',
+                     source_credit='Test Author, Example Book, p. 12',topics=['Truth','Communication'],
+                     recommendations=[dict(reference='Ephesians 4:15',reason='Speak truth with love.'),
+                                      dict(reference='Proverbs 15:1',reason='Gentle words calm an angry response.')])
+        self.assertEqual(self.client.post(url,json=payload).status_code,401)
+        headers=self.preview()
+        self.assertEqual(self.client.post(url,json=payload,headers=headers).status_code,503)
+        self.bible.import_illustration_archive(path,archive,expected_count=45)
+        self.login('Another reader',pastor=True)
+        self.client.get(self.base)
+        with self.client.session_transaction() as account:denied={'X-CSRF-Token':account['bible_study_csrf']}
+        self.assertEqual(self.client.post(url,json=payload,headers=denied).status_code,403)
+        self.assertNotIn('bsIllustrationsAdd',self.client.get(self.base).get_data(as_text=True))
+        headers=self.preview()
+        self.assertIn('bsIllustrationsAdd',self.client.get(self.base).get_data(as_text=True))
+        self.assertEqual(self.client.post(url,json=payload).status_code,400)
+        bad=copy.deepcopy(payload);bad['recommendations'][0]['reference']='John 0:1'
+        self.assertEqual(self.client.post(url,json=bad,headers=headers).status_code,400)
+        created=self.client.post(url,json=payload,headers=headers)
+        self.assertEqual(created.status_code,201,created.json)
+        identifier=created.json['id']
+        self.assertEqual(self.client.post(url,json=payload,headers=headers).status_code,409)
+        self.assertEqual(self.client.patch(url+'/i-000',json=payload,headers=headers).status_code,404)
+        def get_article():
+            return self.client.get(self.base+'/api/illustrations/entry/'+identifier).json['illustration']
+        article=get_article()
+        self.assertEqual(article['source_title'],'Custom Illustrations')
+        self.assertEqual(article['source_credit'],payload['source_credit'])
+        self.assertEqual(article['body_text'],payload['body_text'])
+        self.assertEqual(article['references'][0]['theme'],'Speak truth with love.')
+        self.assertTrue(all(ref['link_type']=='suggested' for ref in article['references']))
+        self.assertEqual(article['original_reference_metadata'],[])
+        with self.bible.illustration_connection(path) as conn:
+            self.assertEqual(len(self.bible.illustration_browse(conn,query='Example Book',source='custom')['entries']),1)
+            self.assertEqual(self.bible.illustration_browse(conn,topic='truth',source='custom')['entries'][0]['id'],identifier)
+            self.assertTrue(any(e['id']==identifier for e in self.bible.illustration_suggestions(conn,49,4,15)))
+            self.assertFalse(any(e['id']==identifier for e in self.bible.illustration_suggestions(conn,49,4,16)))
+        edited={**payload,'title':'Listening with kindness','topics':['Gentleness'],'recommendations':[payload['recommendations'][1]]}
+        self.assertEqual(self.client.patch(url+'/'+identifier,json=edited,headers=headers).status_code,200)
+        self.assertEqual(get_article()['title'],edited['title'])
+        with zipfile.ZipFile(archive,'a') as zipped:zipped.writestr('update.txt','new package fingerprint')
+        report=self.bible.import_illustration_archive(path,archive,expected_count=45)
+        self.assertEqual(report['illustration_entries'],45)
+        self.assertEqual(report['custom_illustration_entries'],1)
+        self.assertEqual(get_article()['body_text'],payload['body_text'])
+        with self.bible.illustration_connection(path) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM illustrations').fetchone()[0],46)
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(),[])
+            self.assertEqual(self.bible.illustration_browse(conn,topic='gentleness',source='custom')['entries'][0]['id'],identifier)
+            self.assertFalse(self.bible.illustration_browse(conn,topic='truth',source='custom')['entries'])
+            self.assertTrue(any(e['id']==identifier for e in self.bible.illustration_suggestions(conn,20,15,1)))
+        self.assertEqual(self.bible.import_illustration_archive(path,archive,expected_count=45)['status'],'unchanged')
+
     def test_illustration_owner_approval_persists_and_suggestions_include_all_matching_collections(self):
         archive=self.illustration_fixture();path=Path(self.directory.name)/'sermon_illustrations.db'
         self.bible.import_illustration_archive(path,archive,expected_count=45)

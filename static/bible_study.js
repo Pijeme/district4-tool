@@ -1543,6 +1543,7 @@
         element("IllustrationsTitle").textContent="Preparing your illustration…";element("IllustrationsMetadata").textContent="";
         element("IllustrationsContent").replaceChildren(loadingNotice("Bringing the message to life…", "Opening your selected illustration."));element("IllustrationsReferences").replaceChildren();element("IllustrationsCredit").textContent="";element("IllustrationsCopy").disabled=true;
         illustrationArticle=null;
+        if(element("IllustrationsEdit"))element("IllustrationsEdit").hidden=true;
         try{
             const data=await visibleStudy(()=>api(apiBase+"/illustrations/entry/"+encodeURIComponent(id)));
             if(requestId!==illustrationRequest || studyTab!=="illustrations")return;
@@ -1577,6 +1578,7 @@
             }
             if(article.reference_issues.length){const note=node("details");note.append(node("summary","Source references needing review"));for(const issue of article.reference_issues)note.append(node("p",issue.display_reference+" · "+issue.reason));references.append(note);}
             element("IllustrationsCopy").disabled=article.needs_source_review;
+            if(element("IllustrationsEdit"))element("IllustrationsEdit").hidden=article.source!=="custom";
             element("IllustrationsTitle").focus({preventScroll:true});element("Study").scrollTop=Math.max(0,element("Study").scrollTop+element("IllustrationsReader").getBoundingClientRect().top-element("Study").getBoundingClientRect().top-60);
         }catch(error){if(requestId===illustrationRequest){element("IllustrationsTitle").textContent=error.message;element("IllustrationsContent").replaceChildren();}}
     }
@@ -1601,6 +1603,54 @@
     element("IllustrationsSearchForm").addEventListener("submit",event=>{event.preventDefault();illustrationQuery=element("IllustrationsSearch").value.trim();illustrationTopic="";loadIllustrations();});
     element("IllustrationsSource").addEventListener("change",event=>{illustrationSource=event.target.value;loadIllustrations();});
     element("IllustrationsTopicsBack").addEventListener("click",()=>{illustrationTopic="";loadIllustrations();});
+
+    // Only developer accounts receive the editor. Server-side authorization,
+    // CSRF and validation also protect every write.
+    if(element("IllustrationsEditor")){
+        const dialog=element("IllustrationsEditor"),form=element("IllustrationsEditorForm");
+        let editId=null,saving=false;
+        function editIllustration(article=null){
+            editId=article?.id||null;
+            element("IllustrationsEditorTitle").textContent=editId?"Edit Sermon Illustration":"Add Sermon Illustration";
+            element("IllustrationsEditorName").value=article?.title||"";
+            element("IllustrationsEditorTopics").value=(article?.topics||[]).join(", ");
+            element("IllustrationsEditorCredit").value=article?.source_credit||"";
+            element("IllustrationsEditorBody").value=article?.body_text||"";
+            element("IllustrationsEditorRecommendations").value=(article?.references||[]).filter(ref=>ref.link_type==="suggested")
+                .map(ref=>ref.display_reference+" | "+(ref.theme||"")).join("\n");
+            element("IllustrationsEditorStatus").textContent="";
+            dialog.showModal();
+        }
+        element("IllustrationsAdd").addEventListener("click",()=>editIllustration());
+        element("IllustrationsEdit").addEventListener("click",()=>{if(illustrationArticle?.source==="custom")editIllustration(illustrationArticle);});
+        function closeEditor(){if(!saving)dialog.close();}
+        element("IllustrationsEditorClose").addEventListener("click",closeEditor);
+        element("IllustrationsEditorCancel").addEventListener("click",closeEditor);
+        dialog.addEventListener("cancel",event=>{if(saving)event.preventDefault();});
+        form.addEventListener("submit",async event=>{
+            event.preventDefault();if(saving)return;
+            const status=element("IllustrationsEditorStatus"),save=element("IllustrationsEditorSave");
+            const recommendations=[];
+            for(const line of element("IllustrationsEditorRecommendations").value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean)){
+                const divider=line.indexOf("|");
+                if(divider<1||!line.slice(divider+1).trim()){status.textContent="Use one reference | preaching application per line.";return;}
+                recommendations.push({reference:line.slice(0,divider).trim(),reason:line.slice(divider+1).trim()});
+            }
+            const payload={title:element("IllustrationsEditorName").value.trim(),
+                topics:element("IllustrationsEditorTopics").value.split(",").map(value=>value.trim()).filter(Boolean),
+                source_credit:element("IllustrationsEditorCredit").value.trim(),body_text:element("IllustrationsEditorBody").value,
+                recommendations};
+            saving=true;save.disabled=true;status.textContent="Saving illustration…";
+            try{
+                const data=await api(apiBase+"/illustrations/custom"+(editId?"/"+encodeURIComponent(editId):""),jsonWrite(editId?"PATCH":"POST",payload));
+                dialog.close();illustrationSuggestionKey="";sourceResponses.clear();
+                toast("Illustration saved.");
+                await loadIllustrations();
+                await openIllustration(data.id);
+            }catch(error){status.textContent=error.message;}
+            finally{saving=false;save.disabled=false;}
+        });
+    }
 
     function clearCommentaryVerseFocus(){
         commentaryVerseTarget=null;

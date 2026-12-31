@@ -3,7 +3,7 @@
 {% block title %}Bible Study — IOWO D4{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='bible_study.css', v='ipad-notes-selection-41') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='bible_study.css', v='custom-illustrations-42') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='bible_study_theme.css', v='tablet-fixed-30') }}">
 
 <section id="bibleStudyRoot" class="bs-root" data-mode="split" aria-label="Bible Study">
@@ -245,6 +245,31 @@
       <section id="bsIllustrationsPanel" data-study-kind="illustrations" role="tabpanel" aria-labelledby="bsIllustrationsTab" class="bs-tool-illustrations" hidden>
         <header class="bs-study-header bs-banner"><h2 class="bs-handwritten">Sermon Illustrations</h2></header>
         <div class="bs-study-content">
+          {% if bible_study_admin %}
+          <div class="bs-custom-illustration-actions">
+            <button type="button" id="bsIllustrationsAdd">+ Add Sermon Illustration</button>
+          </div>
+          <dialog id="bsIllustrationsEditor" class="bs-verse-dialog bs-custom-illustration-dialog" aria-labelledby="bsIllustrationsEditorTitle">
+            <div class="bs-dialog-head"><strong id="bsIllustrationsEditorTitle">Add Sermon Illustration</strong>
+              <button type="button" id="bsIllustrationsEditorClose" aria-label="Close illustration editor">×</button></div>
+            <form id="bsIllustrationsEditorForm" class="bs-custom-illustration-form">
+              <label for="bsIllustrationsEditorName">Title</label>
+              <input id="bsIllustrationsEditorName" type="text" required maxlength="180">
+              <label for="bsIllustrationsEditorTopics">Topics (comma-separated)</label>
+              <input id="bsIllustrationsEditorTopics" type="text" required maxlength="1000" placeholder="Honesty, Communication, Truth">
+              <label for="bsIllustrationsEditorCredit">Source / Author / Page</label>
+              <input id="bsIllustrationsEditorCredit" type="text" required maxlength="500" placeholder="Book, author, page number">
+              <label for="bsIllustrationsEditorBody">Illustration</label>
+              <textarea id="bsIllustrationsEditorBody" required maxlength="50000" rows="9"></textarea>
+              <label for="bsIllustrationsEditorRecommendations">Recommended Bible verses and where to use them</label>
+              <p class="bs-attribution">One verse or range per line, followed by a vertical bar and the preaching application. Up to 12 recommendations. These appear as suggested Scripture, not as original source references.</p>
+              <textarea id="bsIllustrationsEditorRecommendations" maxlength="6500" rows="6" placeholder="Ephesians 4:15 | Speaking the truth in love"></textarea>
+              <p id="bsIllustrationsEditorStatus" role="status" aria-live="polite"></p>
+              <div class="bs-custom-illustration-actions"><button type="submit" id="bsIllustrationsEditorSave">Save Illustration</button>
+                <button type="button" id="bsIllustrationsEditorCancel">Cancel</button></div>
+            </form>
+          </dialog>
+          {% endif %}
           <div class="bs-illustration-modes" role="tablist" aria-label="Find illustrations">
             <button type="button" id="bsIllustrationsSuggestedTab" role="tab" aria-selected="true" aria-controls="bsIllustrationsSuggested" data-illustration-mode="suggested">Suggested Illustrations</button>
             <button type="button" id="bsIllustrationsBrowseTab" role="tab" aria-selected="false" aria-controls="bsIllustrationsBrowse" tabindex="-1" data-illustration-mode="browse">Browse by Topic</button>
@@ -260,7 +285,7 @@
                 <label for="bsIllustrationsSearch">Search topics, titles, and illustrations</label>
                 <div><input id="bsIllustrationsSearch" type="search" maxlength="100" placeholder="Faith, forgiveness, family…"><button type="submit">Search</button></div>
               </form>
-              <label class="bs-illustration-source">Collection <select id="bsIllustrationsSource"><option value="">All collections</option><option value="sermonillustrations_web">SermonIllustrations.com</option><option value="connect_1001">1001 Illustrations That Connect</option><option value="best_2000">The Best Sermon Illustrations</option></select></label>
+              <label class="bs-illustration-source">Collection <select id="bsIllustrationsSource"><option value="">All collections</option><option value="sermonillustrations_web">SermonIllustrations.com</option><option value="connect_1001">1001 Illustrations That Connect</option><option value="best_2000">The Best Sermon Illustrations</option><option value="custom">Custom Illustrations</option></select></label>
               <nav id="bsIllustrationsAlphabet" class="bs-illustration-alphabet" aria-label="Browse topics by letter"></nav>
               <button type="button" id="bsIllustrationsTopicsBack" hidden>← Back to topics</button>
               <h3 id="bsIllustrationsTopicHeading"></h3>
@@ -276,6 +301,7 @@
             <p id="bsIllustrationsCredit" class="bs-attribution"></p>
             <div id="bsIllustrationsReferences"></div>
             <button type="button" id="bsIllustrationsCopy">Copy Illustration</button>
+            {% if bible_study_admin %}<button type="button" id="bsIllustrationsEdit" hidden>Edit Illustration</button>{% endif %}
           </section>
         </div>
       </section>
@@ -353,5 +379,5 @@
   <dialog class="bs-verse-dialog bs-source-dialog" id="bsDictionaryDialog" data-study-kind="word" aria-labelledby="bsDictionaryTitle"><div class="bs-dialog-head"><button type="button" id="bsDictionaryBack" aria-label="Back to previous dictionary article" hidden>&larr; Back</button><strong id="bsDictionaryTitle">Dictionary article</strong><button type="button" id="bsCloseDictionary" aria-label="Close dictionary article">&times;</button></div><div id="bsDictionaryContent" class="bs-source-content"></div></dialog>
 </section>
 <script id="bsConfig" type="application/json">{{ {'startupPreload': bible_startup_preload|default(false), 'preferenceKey': bible_preference_key|default('preview'), 'csrfToken': csrf_token, 'referenceBooks': bible_reference_books|default({}), 'statusUrl': url_for('bible_study.status_api'), 'stateUrl': url_for('bible_study.state_get'), 'chapterUrl': url_for('bible_study.chapter_api'), 'verseUrl': url_for('bible_study.verse_api'), 'syncUrl': url_for('bible_study.sync_status') if bible_study_admin else none}|tojson }}</script>
-<script src="{{ url_for('static', filename='bible_study.js', v='word-paragraph-paste-43') }}" defer></script>
+<script src="{{ url_for('static', filename='bible_study.js', v='custom-illustrations-44') }}" defer></script>
 {% endblock %}

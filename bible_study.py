@@ -6355,6 +6355,8 @@ def _study_saved_items(conn, user_key):
 
 ILLUSTRATION_SOURCES = {'connect_1001':'1001 Illustrations That Connect',
     'best_2000':'The Best Sermon Illustrations', 'sermonillustrations_web':'SermonIllustrations.com'}
+CUSTOM_ILLUSTRATION_SOURCE = 'custom'
+ILLUSTRATION_DISPLAY_SOURCES = {**ILLUSTRATION_SOURCES, CUSTOM_ILLUSTRATION_SOURCE:'Custom Illustrations'}
 ILLUSTRATION_APPLICATION_ID = 0x494C4C55
 ILLUSTRATION_IMPORT_VERSION = 2
 # Reviewed equivalents only. In particular RIGHT/RIGHTS, TONGUE/TONGUES,
@@ -6471,6 +6473,141 @@ def approve_illustration_reviews(database_path, approved_by='Owner request'):
     finally:_release_sync_lock(lock)
 
 
+class IllustrationDuplicate(ValueError):
+    pass
+
+
+def _custom_illustration_payload(payload):
+    """Validate user-entered content; recommended passages are not source citations."""
+    if not isinstance(payload,dict):raise ValueError('Supply an illustration object.')
+    def required(key,label,maximum):
+        value=payload.get(key)
+        if not isinstance(value,str) or not value.strip() or len(value.strip())>maximum:
+            raise ValueError(f'{label} is required (up to {maximum:,} characters).')
+        return value.strip()
+    title=required('title','Title',180)
+    body=required('body_text','Illustration',50000).replace('\r\n','\n').replace('\r','\n')
+    credit=required('source_credit','Source credit',500)
+    topics=payload.get('topics')
+    if not isinstance(topics,list) or not 1<=len(topics)<=12:raise ValueError('Enter one to twelve topics.')
+    normalized={}
+    for topic in topics:
+        if not isinstance(topic,str) or not topic.strip() or len(topic.strip())>80:
+            raise ValueError('Each topic must contain 1–80 characters.')
+        key=_illustration_topic_key(topic)
+        if not key:raise ValueError('Topics must contain words.')
+        normalized.setdefault(key,topic.strip())
+    recommendations=payload.get('recommendations',[])
+    if not isinstance(recommendations,list) or len(recommendations)>12:
+        raise ValueError('Provide up to twelve Scripture recommendations.')
+    links=[];seen=set()
+    for item in recommendations:
+        if not isinstance(item,dict):raise ValueError('Each recommendation needs a Bible reference and reason.')
+        ref,reason=item.get('reference'),item.get('reason')
+        if not isinstance(ref,str) or not isinstance(reason,str) or not 1<=len(ref.strip())<=100 or not 1<=len(reason.strip())<=400:
+            raise ValueError('Each recommendation needs a Bible reference and a reason (up to 400 characters).')
+        ref=ref.strip();parsed=scripture_references(ref)
+        if len(parsed)!=1 or parsed[0]['start']!=0 or parsed[0]['end']!=len(ref):
+            raise ValueError(f'Invalid reference: {ref}. Use one verse or range per recommendation (e.g. Ephesians 4:15).')
+        span=parsed[0];identity=(span['book_id'],span['chapter'],span['end_chapter'],span['verse'],span['end_verse'])
+        if identity in seen:raise ValueError(f'Duplicate recommendation: {ref}.')
+        seen.add(identity);display=f"{span['book']} {span['chapter']}:{span['verse']}"
+        if span['end_chapter']!=span['chapter']:display+=f"–{span['end_chapter']}:{span['end_verse']}"
+        elif span['end_verse']!=span['verse']:display+=f"–{span['end_verse']}"
+        links.append((span,display,reason.strip()))
+    return title,body,credit,normalized,links
+
+
+def _refresh_custom_illustration_topics(conn):
+    conn.execute("""DELETE FROM browse_topics WHERE topic_key LIKE 'custom:%'
+        AND NOT EXISTS (SELECT 1 FROM browse_topic_illustrations b WHERE b.topic_key=browse_topics.topic_key)""")
+    conn.execute("""UPDATE browse_topics SET illustration_count=(SELECT COUNT(*) FROM browse_topic_illustrations b
+        WHERE b.topic_key=browse_topics.topic_key),source_count=1 WHERE topic_key LIKE 'custom:%'""")
+
+
+def save_custom_illustration(database_path,payload,identifier=None):
+    """Transactional admin edit, synchronized with the library importer."""
+    title,body,credit,topics,links=_custom_illustration_payload(payload)
+    path=_database_path(database_path)
+    if not path.is_file():raise StorageUnavailable('illustrations_not_initialized')
+    lock=_sync_lock(path,create=True)
+    if lock is None:raise SyncError('The illustration library is being updated. Please retry.')
+    try:
+        with closing(sqlite3.connect(path.as_uri()+'?mode=rw',uri=True,timeout=5)) as conn,conn:
+            conn.row_factory=sqlite3.Row
+            conn.execute('PRAGMA foreign_keys=ON');conn.execute('PRAGMA trusted_schema=OFF')
+            if conn.execute('PRAGMA application_id').fetchone()[0]!=ILLUSTRATION_APPLICATION_ID:
+                raise StorageUnavailable('illustrations_not_initialized')
+            conn.execute('BEGIN IMMEDIATE')
+            editing=identifier is not None
+            if editing:
+                item=conn.execute('SELECT source FROM illustrations WHERE id=?',(identifier,)).fetchone()
+                if not item or item['source']!=CUSTOM_ILLUSTRATION_SOURCE:raise LookupError('Custom illustration not found.')
+            else:identifier='custom-'+secrets.token_hex(16)
+            body_hash=hashlib.sha256(' '.join(body.casefold().split()).encode()).hexdigest()
+            if conn.execute('SELECT id FROM illustration_reading WHERE body_hash=? AND id!=? LIMIT 1',(body_hash,identifier)).fetchone():
+                raise IllustrationDuplicate('This illustration is already in the library. Search for the existing entry.')
+            body_html=''.join('<p>'+escape_html(p).replace('\n','<br>')+'</p>' for p in body.split('\n\n') if p.strip())
+            values=(identifier,CUSTOM_ILLUSTRATION_SOURCE,None,title,next(iter(topics.values())),
+                json.dumps(list(topics.values()),ensure_ascii=False),'[]',body_html,body,credit,'','[]')
+            if editing:
+                # Preserve stable IDs for links and existing personal study saves.
+                for table in ('illustration_topics','scripture_verse_links','annotation_summary','browse_topic_illustrations',
+                              'illustration_valid_links','illustration_reference_issues'):
+                    conn.execute(f'DELETE FROM {table} WHERE illustration_id=?',(identifier,))
+                conn.execute('DELETE FROM illustration_reading WHERE id=?',(identifier,))
+                conn.execute('DELETE FROM illustrations_fts WHERE id=?',(identifier,))
+                conn.execute('''UPDATE illustrations SET source=?,original_number=?,title=?,category=?,topics_json=?,
+                    bible_references_json=?,body_html=?,body_text=?,source_credit=?,source_file=?,review_flags_json=? WHERE id=?''',
+                    (*values[1:],identifier))
+            else:conn.execute('INSERT INTO illustrations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',values)
+            conn.execute('INSERT INTO illustration_reading VALUES(?,?,?,?)',(identifier,body_hash,_text(body)[:230],1))
+            conn.execute('INSERT INTO illustrations_fts(id,title,category,topics,body_text) VALUES(?,?,?,?,?)',
+                         (identifier,title,credit+' '+next(iter(topics.values())),' '.join(topics.values()),body))
+            for key,label in topics.items():
+                topic_key='custom:'+key
+                conn.execute('INSERT OR IGNORE INTO browse_topics VALUES(?,?,?,?,?)',(topic_key,label,key[0].upper(),0,1))
+                conn.execute('INSERT INTO illustration_topics VALUES(?,?)',(identifier,label))
+                conn.execute('INSERT INTO browse_topic_illustrations VALUES(?,?,?)',(topic_key,identifier,title))
+            for priority,(span,display,reason) in enumerate(links,1):
+                interval=(span['chapter'],span['end_chapter'],span['verse'],span['end_verse'])
+                details=(display,'suggested',priority,reason,'high','developer_recommendation','approved_for_use')
+                conn.execute('INSERT INTO scripture_verse_links VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(identifier,span['book'],*interval,*details))
+                conn.execute('INSERT INTO illustration_valid_links VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(identifier,span['book_id'],*interval,*details))
+            conn.execute('INSERT INTO annotation_summary VALUES(?,?,?,?,?,?)',
+                         (identifier,0,len(links),'high' if links else None,next(iter(topics.values())),0))
+            _refresh_custom_illustration_topics(conn)
+            report=json.loads(conn.execute("SELECT value FROM illustration_metadata WHERE key='report'").fetchone()[0])
+            report['custom_illustration_entries']=conn.execute('SELECT COUNT(*) FROM illustrations WHERE source=?',(CUSTOM_ILLUSTRATION_SOURCE,)).fetchone()[0]
+            conn.execute("UPDATE illustration_metadata SET value=? WHERE key='report'",(json.dumps(report),))
+            return identifier
+    finally:_release_sync_lock(lock)
+
+
+def _preserve_custom_illustrations(path,target):
+    """Transfer custom entries after validating the original archive; under the sync lock."""
+    if not path.is_file():return 0
+    with illustration_connection(path) as existing:
+        custom=existing.execute('SELECT * FROM illustrations WHERE source=?',(CUSTOM_ILLUSTRATION_SOURCE,)).fetchall()
+        for row in custom:
+            identifier=row['id']
+            target.execute('INSERT INTO illustrations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',tuple(row))
+            for table in ('illustration_topics','scripture_verse_links','annotation_summary','illustration_valid_links','illustration_reference_issues'):
+                for entry in existing.execute(f'SELECT * FROM {table} WHERE illustration_id=?',(identifier,)):
+                    target.execute(f'INSERT INTO {table} VALUES('+','.join('?' for _ in entry)+')',tuple(entry))
+            for entry in existing.execute('SELECT * FROM browse_topic_illustrations WHERE illustration_id=?',(identifier,)):
+                topic=existing.execute('SELECT * FROM browse_topics WHERE topic_key=?',(entry['topic_key'],)).fetchone()
+                target.execute('INSERT OR IGNORE INTO browse_topics VALUES(?,?,?,?,?)',tuple(topic))
+                target.execute('INSERT INTO browse_topic_illustrations VALUES(?,?,?)',tuple(entry))
+            read=existing.execute('SELECT * FROM illustration_reading WHERE id=?',(identifier,)).fetchone()
+            target.execute('INSERT INTO illustration_reading VALUES(?,?,?,?)',tuple(read))
+            target.execute('INSERT INTO illustrations_fts(id,title,category,topics,body_text) VALUES(?,?,?,?,?)',
+                           (identifier,row['title'],(row['source_credit'] or '')+' '+row['category'],
+                            ' '.join(json.loads(row['topics_json'])),row['body_text']))
+        _refresh_custom_illustration_topics(target)
+        return len(custom)
+
+
 def import_illustration_archive(database_path, archive, *, source=None, expected_count=8961, dry_run=False):
     """Validate a staged, independent library; preserve all source text and IDs."""
     path=_database_path(database_path)
@@ -6564,8 +6701,9 @@ def import_illustration_archive(database_path, archive, *, source=None, expected
                         invalid+=1;target.execute('INSERT INTO illustration_reference_issues VALUES(?,?,?)',(row['illustration_id'],row['display_reference'],'Invalid Bible book/chapter/verse range; source metadata retained.'));continue
                     target.execute('INSERT INTO illustration_valid_links VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                         (row['illustration_id'],book[0],a,zv,va,vz,row['display_reference'],row['link_type'],row['priority'],row['theme'],row['confidence'],row['match_basis'],row['review_status']))
+                custom_count=_preserve_custom_illustrations(path,target)
                 topics=target.execute('SELECT COUNT(*) FROM browse_topics').fetchone()[0]
-                report=dict(illustration_entries=count,illustration_topics=topics,invalid_references=invalid,
+                report=dict(illustration_entries=count,custom_illustration_entries=custom_count,illustration_topics=topics,invalid_references=invalid,
                     empty_articles=target.execute('SELECT COUNT(*) FROM illustration_reading WHERE has_content=0').fetchone()[0])
                 target.executemany('INSERT INTO illustration_metadata VALUES(?,?)',[
                     ('sha256',digest),('import_version',str(ILLUSTRATION_IMPORT_VERSION)),('report',json.dumps(report)),
@@ -6684,7 +6822,7 @@ class _SermonHTML(_IllustrationHTML):
 
 def _illustration_card(row):
     return dict(id=row['id'],title=row['title'],topic=_illustration_topic_key(row['category']).upper(),source=row['source'],
-        source_title=ILLUSTRATION_SOURCES[row['source']],preview=row['preview'],needs_source_review=not row['has_content'])
+        source_title=ILLUSTRATION_DISPLAY_SOURCES[row['source']],preview=row['preview'],needs_source_review=not row['has_content'])
 
 
 def illustration_suggestions(conn,book_id,chapter,verse=None,end_verse=None):
@@ -6717,7 +6855,7 @@ def illustration_suggestions(conn,book_id,chapter,verse=None,end_verse=None):
     # The first page reserves five places for 1001; the other five compete
     # across both other collections. All subsequent places use the same rank
     # across all sources. Fill shortfalls with available relevant matches.
-    ranked=sorted(rows,key=lambda r:(r['source_rank'],r['chapter_rank'],r['confidence_rank'],
+    ranked=sorted(rows,key=lambda r:(r['source']!=CUSTOM_ILLUSTRATION_SOURCE,r['source_rank'],r['chapter_rank'],r['confidence_rank'],
         r['priority'],r['title'].casefold(),r['id']))
     first=([r for r in ranked if r['source']=='connect_1001'][:5]
         +[r for r in ranked if r['source']!='connect_1001'][:5])
@@ -6871,7 +7009,7 @@ def search_shared_illustrations(database_path, terms=(), reference='', limit=3, 
                 continue
             seen_hashes.add(row['body_hash'])
             results.append(dict(id=row['id'], title=row['title'], text=row['body_text'][:5500],
-                                source_title=ILLUSTRATION_SOURCES.get(row['source'], row['source']),
+                                source_title=ILLUSTRATION_DISPLAY_SOURCES.get(row['source'], row['source']),
                                 credit=row['source_credit'] or '', body_hash=row['body_hash']))
             if len(results) >= limit:
                 break
@@ -7672,6 +7810,7 @@ def register_bible_study_routes(app):
                     or not hmac.compare_digest(str(expected).encode('utf-8'), supplied.encode('utf-8'))):
                 return jsonify(ok=False, error='This session expired. Reload Bible Study and try again.'), 400
             limit = (NOTES_MAX_BYTES + 16384 if request.endpoint in {'bible_study.notes_create', 'bible_study.notes_item'}
+                     else 262144 if request.endpoint == 'bible_study.illustrations_custom_save'
                      else 131072 if request.endpoint == 'bible_study.study_save_create' else MAX_JSON_BYTES)
             if request.content_length is None or request.content_length > limit:
                 return jsonify(ok=False, error='The request is too large.'), 413
@@ -8248,7 +8387,7 @@ def register_bible_study_routes(app):
         letter=request.args.get('letter','A').upper();query=request.args.get('q','').strip()
         topic=request.args.get('topic','');source=request.args.get('source','');offset=request.args.get('offset',0,type=int)
         if (not re.fullmatch('[A-Z]',letter) or len(query)>100 or len(topic)>200 or offset is None or not 0<=offset<=100000
-                or source and source not in ILLUSTRATION_SOURCES):
+                or source and source not in ILLUSTRATION_DISPLAY_SOURCES):
             return jsonify(ok=False,error='Choose a valid letter, topic, source, or search.'),400
         try:
             with illustration_connection(configured_illustrations()) as conn:
@@ -8257,6 +8396,23 @@ def register_bible_study_routes(app):
         except (StorageUnavailable,sqlite3.DatabaseError,OSError):
             return jsonify(ok=True,available=False,entries=[],topics=[],next_offset=None)
         except ValueError:return jsonify(ok=False,error='Configure a separate private illustration database.'),503
+
+    @blueprint.post('/api/illustrations/custom')
+    @blueprint.patch('/api/illustrations/custom/<identifier>')
+    def illustrations_custom_save(identifier=None):
+        if not sync_admin():return jsonify(ok=False,error='Developer access required.'),403
+        if identifier is not None and not re.fullmatch(r'custom-[a-f0-9]{32}',identifier):
+            return jsonify(ok=False,error='Custom illustration not found.'),404
+        try:
+            saved=save_custom_illustration(configured_illustrations(),request.get_json(silent=True),identifier)
+            return jsonify(ok=True,id=saved),200 if identifier else 201
+        except IllustrationDuplicate as error:return jsonify(ok=False,error=str(error)),409
+        except LookupError:return jsonify(ok=False,error='Custom illustration not found.'),404
+        except ValueError as error:return jsonify(ok=False,error=str(error)),400
+        except SyncError as error:return jsonify(ok=False,error=str(error)),409
+        except (StorageUnavailable,sqlite3.DatabaseError,OSError):
+            logging.getLogger(__name__).warning('Custom illustration storage unavailable',exc_info=True)
+            return jsonify(ok=False,error='The illustration library is unavailable. Sync Bible Study and retry.'),503
 
     @blueprint.get('/api/illustrations/entry/<identifier>')
     def illustration_entry_api(identifier):
