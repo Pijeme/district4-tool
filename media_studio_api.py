@@ -55,11 +55,13 @@ def register_media_studio_routes(app, owner):
                     revoked INTEGER NOT NULL DEFAULT 0);
                 CREATE INDEX IF NOT EXISTS devices_account ON devices(account_key,revoked);
                 CREATE TABLE IF NOT EXISTS external_accounts (
-                    account_key TEXT PRIMARY KEY, church_name TEXT NOT NULL, created INTEGER NOT NULL);
+                    account_key TEXT PRIMARY KEY, church_name TEXT NOT NULL, created INTEGER NOT NULL,
+                    amount_paid REAL NOT NULL DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS activation_codes (
                     code_id TEXT PRIMARY KEY, code_hash TEXT UNIQUE NOT NULL, account_key TEXT NOT NULL,
                     months INTEGER NOT NULL CHECK(months IN (1,12)), created INTEGER NOT NULL,
-                    redeemed INTEGER, device_id TEXT, activation_nonce TEXT, cancelled INTEGER NOT NULL DEFAULT 0);
+                    redeemed INTEGER, device_id TEXT, activation_nonce TEXT, cancelled INTEGER NOT NULL DEFAULT 0,
+                    amount_paid REAL NOT NULL DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS external_licenses (
                     device_id TEXT PRIMARY KEY, account_key TEXT NOT NULL, expires INTEGER NOT NULL,
                     binding TEXT NOT NULL);
@@ -80,6 +82,10 @@ def register_media_studio_routes(app, owner):
                     mutation_id TEXT NOT NULL, mutation_hash TEXT NOT NULL,
                     PRIMARY KEY(account_key,setlist_id));
             """)
+            if "amount_paid" not in {r[1] for r in db.execute("PRAGMA table_info(external_accounts)").fetchall()}:
+                db.execute("ALTER TABLE external_accounts ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0")
+            if "amount_paid" not in {r[1] for r in db.execute("PRAGMA table_info(activation_codes)").fetchall()}:
+                db.execute("ALTER TABLE activation_codes ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0")
             with db:
                 yield db
 
@@ -588,6 +594,15 @@ def register_media_studio_routes(app, owner):
             return error("Release metadata unavailable.",503)
         return jsonify(ok=True,release=release)
 
+    def parse_amount(raw):
+        text = str(raw or "").strip().replace(",", "")
+        if not text:
+            return 0.0
+        val = round(float(text), 2)
+        if val < 0 or val > 10000000:
+            raise ValueError("Invalid amount paid.")
+        return val
+
     # Owner-only web administration. Existing website owner and CSRF guards are reused.
     def license_admin():
         owner._require_website_owner(write=request.method=="POST")
@@ -603,39 +618,65 @@ def register_media_studio_routes(app, owner):
                     months=request.form.get("months")
                     if months not in ("1","12"):
                         abort(400)
+                    try:
+                        amount=parse_amount(request.form.get("amount_paid","0"))
+                    except ValueError:
+                        abort(400)
                     if subject:
                         if not db.execute("SELECT 1 FROM external_accounts WHERE account_key=?",(subject,)).fetchone():
                             abort(404)
                         account_key=subject
+                        db.execute("UPDATE external_accounts SET amount_paid=COALESCE(amount_paid,0)+? WHERE account_key=?",(amount,account_key))
                     else:
                         name=request.form.get("church","").strip()
                         if not name or len(name)>150:
                             abort(400)
                         account_key="ext_"+secrets.token_hex(16)
-                        db.execute("INSERT INTO external_accounts VALUES(?,?,?)",(account_key,name,int(time.time())))
+                        db.execute("INSERT INTO external_accounts(account_key,church_name,created,amount_paid) VALUES(?,?,?,?)",(account_key,name,int(time.time()),amount))
                     raw=secrets.token_hex(20).upper()
                     generated="IOWO-"+"-".join(raw[i:i+5] for i in range(0,len(raw),5))
                     code_id=secrets.token_hex(16)
-                    db.execute("INSERT INTO activation_codes(code_id,code_hash,account_key,months,created) VALUES(?,?,?,?,?)",
-                               (code_id,hash_text("IOWO"+raw),account_key,int(months),int(time.time())))
-                    audit(db,"code-created",code_id)
+                    db.execute("INSERT INTO activation_codes(code_id,code_hash,account_key,months,created,amount_paid) VALUES(?,?,?,?,?,?)",
+                               (code_id,hash_text("IOWO"+raw),account_key,int(months),int(time.time()),amount))
+                    audit(db,"code-created",f"{code_id} (paid {amount:.2f})")
+                elif action=="update_amount":
+                    try:
+                        amount=parse_amount(request.form.get("amount_paid","0"))
+                    except ValueError:
+                        abort(400)
+                    db.execute("UPDATE external_accounts SET amount_paid=? WHERE account_key=?",(amount,subject))
+                    audit(db,"amount-updated",f"{subject[:40]} -> {amount:.2f}")
                 elif action=="cancel":
                     db.execute("UPDATE activation_codes SET cancelled=1 WHERE code_id=? AND redeemed IS NULL",(subject,))
                     audit(db,"code-cancelled",subject[:80])
                 elif action=="revoke":
                     db.execute("UPDATE devices SET revoked=1 WHERE device_id=?",(subject,))
                     audit(db,"device-revoked",subject[:80])
+                elif action=="delete_device":
+                    db.execute("DELETE FROM external_licenses WHERE device_id=?",(subject,))
+                    db.execute("DELETE FROM devices WHERE device_id=?",(subject,))
+                    audit(db,"device-deleted",subject[:80])
+                elif action=="delete_account":
+                    row=db.execute("SELECT church_name FROM external_accounts WHERE account_key=?",(subject,)).fetchone()
+                    db.execute("DELETE FROM external_licenses WHERE account_key=?",(subject,))
+                    db.execute("DELETE FROM devices WHERE account_key=?",(subject,))
+                    db.execute("DELETE FROM activation_codes WHERE account_key=?",(subject,))
+                    db.execute("DELETE FROM workspace_records WHERE account_key=?",(subject,))
+                    db.execute("DELETE FROM setlists WHERE account_key=?",(subject,))
+                    db.execute("DELETE FROM external_accounts WHERE account_key=?",(subject,))
+                    audit(db,"account-deleted",(row["church_name"] if row else subject)[:80])
                 else:
                     abort(400)
             devices=db.execute("SELECT d.device_id,d.username,d.device_name,d.created,d.last_used,d.revoked,d.account_key,a.church_name,l.expires FROM devices d LEFT JOIN external_licenses l ON d.device_id=l.device_id LEFT JOIN external_accounts a ON a.account_key=d.account_key ORDER BY d.created DESC").fetchall()
-            accounts=db.execute("SELECT * FROM external_accounts ORDER BY church_name").fetchall()
-            codes=db.execute("SELECT c.code_id,c.months,c.created,c.redeemed,c.cancelled,a.church_name FROM activation_codes c JOIN external_accounts a ON a.account_key=c.account_key ORDER BY c.created DESC LIMIT 500").fetchall()
+            accounts=db.execute("SELECT a.*, (SELECT count(*) FROM devices d WHERE d.account_key=a.account_key AND d.revoked=0) AS active_devices FROM external_accounts a ORDER BY a.church_name").fetchall()
+            codes=db.execute("SELECT c.code_id,c.months,c.created,c.redeemed,c.cancelled,c.amount_paid,a.church_name FROM activation_codes c JOIN external_accounts a ON a.account_key=c.account_key ORDER BY c.created DESC LIMIT 500").fetchall()
             history=db.execute("SELECT action,subject,created FROM license_audit ORDER BY id DESC LIMIT 100").fetchall()
             storage=db.execute("SELECT account_key,count(*) AS records,COALESCE(sum(length(CAST(payload AS BLOB))),0) AS bytes FROM workspace_records WHERE deleted=0 GROUP BY account_key ORDER BY bytes DESC").fetchall()
+        total_paid=sum(float(a["amount_paid"] or 0) for a in accounts)
         if request.method=="POST" and generated is None:
             return redirect(url_for("media_studio_licenses"))
         response=make_response(render_template("media_studio_licenses.html",devices=devices,accounts=accounts,codes=codes,history=history,
-            generated=generated,storage=storage,csrf=session["website_activity_csrf"],now=int(time.time()),
+            generated=generated,storage=storage,total_paid=total_paid,csrf=session["website_activity_csrf"],now=int(time.time()),
             datefmt=lambda value: datetime.fromtimestamp(value,timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if value else "—"))
         response.headers["Cache-Control"]="private, no-store"
         response.headers["X-Robots-Tag"]="noindex, nofollow"

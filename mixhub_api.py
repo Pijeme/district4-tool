@@ -32,6 +32,7 @@ def register_mixhub_routes(app, owner):
                 CREATE TABLE IF NOT EXISTS licenses (
                     id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
                     username TEXT NOT NULL DEFAULT '', code_hash TEXT UNIQUE,
+                    amount_paid REAL NOT NULL DEFAULT 0,
                     cancelled INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS devices (
                     id TEXT PRIMARY KEY, license_id TEXT NOT NULL, binding TEXT NOT NULL,
@@ -44,6 +45,9 @@ def register_mixhub_routes(app, owner):
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, subject TEXT NOT NULL, created INTEGER NOT NULL);
             """)
+            cols = {r[1] for r in db.execute("PRAGMA table_info(licenses)").fetchall()}
+            if "amount_paid" not in cols:
+                db.execute("ALTER TABLE licenses ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0")
             with db:
                 yield db
 
@@ -276,6 +280,18 @@ def register_mixhub_routes(app, owner):
             raise ValueError("Enter the APK SHA-256 checksum.")
         return {"version": version, "version_code": int(version_code), "url": url, "sha256": sha, "notes": form.get("notes", "")[:4000]}
 
+    def parse_amount(raw):
+        text = str(raw or "").strip().replace(",", "")
+        if not text:
+            return 0.0
+        try:
+            val = round(float(text), 2)
+        except ValueError:
+            raise ValueError("Enter a valid numeric amount paid.")
+        if val < 0 or val > 10000000:
+            raise ValueError("Amount paid must be between 0 and 10,000,000.")
+        return val
+
     def admin():
         owner._require_website_owner(write=request.method == "POST")
         if not session.get("website_activity_csrf"):
@@ -291,11 +307,24 @@ def register_mixhub_routes(app, owner):
                     name = request.form.get("name", "").strip()
                     if not name or len(name) > 150:
                         abort(400)
-                    raw = secrets.token_hex(20).upper()
-                    generated = "MIXHUB-" + "-".join(raw[i:i+5] for i in range(0, len(raw), 5))
-                    license_id = "ext_" + secrets.token_hex(16)
-                    db.execute("INSERT INTO licenses(id,kind,name,code_hash,created) VALUES(?,?,?,?,?)", (license_id, "external", name, digest("MIXHUB"+raw), int(time.time())))
-                    audit(db, "code-created", license_id)
+                    try:
+                        amount = parse_amount(request.form.get("amount_paid", "0"))
+                    except ValueError as exc:
+                        message = str(exc)
+                    else:
+                        raw = secrets.token_hex(20).upper()
+                        generated = "MIXHUB-" + "-".join(raw[i:i+5] for i in range(0, len(raw), 5))
+                        license_id = "ext_" + secrets.token_hex(16)
+                        db.execute("INSERT INTO licenses(id,kind,name,code_hash,amount_paid,created) VALUES(?,?,?,?,?,?)", (license_id, "external", name, digest("MIXHUB"+raw), amount, int(time.time())))
+                        audit(db, "code-created", f"{name} (paid {amount:.2f})"[:120])
+                elif action == "update_amount":
+                    try:
+                        amount = parse_amount(request.form.get("amount_paid", "0"))
+                    except ValueError as exc:
+                        message = str(exc)
+                    else:
+                        db.execute("UPDATE licenses SET amount_paid=? WHERE id=?", (amount, subject))
+                        audit(db, "amount-updated", f"{subject[:40]} -> {amount:.2f}")
                 elif action == "revoke":
                     db.execute("UPDATE devices SET revoked=1 WHERE id=?", (subject,))
                     audit(db, "owner-deactivated", subject[:80])
@@ -303,6 +332,11 @@ def register_mixhub_routes(app, owner):
                     db.execute("UPDATE licenses SET cancelled=1 WHERE id=?", (subject,))
                     db.execute("UPDATE devices SET revoked=1 WHERE license_id=?", (subject,))
                     audit(db, "license-cancelled", subject[:80])
+                elif action == "delete_license":
+                    row = db.execute("SELECT name FROM licenses WHERE id=?", (subject,)).fetchone()
+                    db.execute("DELETE FROM devices WHERE license_id=?", (subject,))
+                    db.execute("DELETE FROM licenses WHERE id=?", (subject,))
+                    audit(db, "account-deleted", (row["name"] if row else subject)[:80])
                 elif action == "release":
                     try:
                         release = valid_release(request.form)
@@ -322,12 +356,13 @@ def register_mixhub_routes(app, owner):
                     audit(db, "contact-updated", "messenger")
                 else:
                     abort(400)
-            licenses = db.execute("SELECT l.id,l.kind,l.name,l.username,l.cancelled,count(d.id) AS active FROM licenses l LEFT JOIN devices d ON d.license_id=l.id AND d.revoked=0 GROUP BY l.id ORDER BY l.created DESC LIMIT 500").fetchall()
+            licenses = db.execute("SELECT l.id,l.kind,l.name,l.username,l.amount_paid,l.cancelled,count(d.id) AS active FROM licenses l LEFT JOIN devices d ON d.license_id=l.id AND d.revoked=0 GROUP BY l.id ORDER BY l.created DESC LIMIT 500").fetchall()
             devices = db.execute("SELECT d.id,d.name,d.created,d.last_used,d.revoked,l.name AS license_name FROM devices d JOIN licenses l ON l.id=d.license_id ORDER BY d.created DESC LIMIT 1000").fetchall()
             history = db.execute("SELECT action,subject,created FROM audit ORDER BY id DESC LIMIT 100").fetchall()
             settings = dict(db.execute("SELECT key,value FROM settings").fetchall())
+        total_paid = sum(float(item["amount_paid"] or 0) for item in licenses)
         response = make_response(render_template("mixhub_licenses.html", licenses=licenses, devices=devices, history=history, generated=generated,
-            message=message, csrf=session["website_activity_csrf"], settings=settings))
+            message=message, csrf=session["website_activity_csrf"], settings=settings, total_paid=total_paid))
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return response
@@ -336,6 +371,8 @@ def register_mixhub_routes(app, owner):
         selected = request.args.get("app", "media-studio")
         if selected == "mixhub":
             return admin()
+        if selected == "synthdeck":
+            return app.view_functions["synthdeck_licenses"]()
         if selected == "downloads":
             return app.view_functions["software_downloads_developer_page"]()
         owner._require_website_owner()

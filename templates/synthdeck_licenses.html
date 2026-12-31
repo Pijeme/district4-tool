@@ -1,0 +1,213 @@
+{% extends "worship_technology.html" %}
+{% set technology_app = 'synthdeck' %}
+{% block technology_content %}
+<style>
+.sd-dev{min-width:0;line-height:1.5}
+.sd-dev .sd-title{font-size:23px;margin:0 0 4px}
+.sd-dev .sd-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:12px 0}
+.sd-dev .sd-card{border:1px solid #81928e66;border-radius:10px;padding:12px 14px;background:rgba(127,145,145,.07)}
+.sd-dev .sd-card strong{display:block;font-size:22px}
+.sd-dev .sd-panel{border:1px solid #81928e66;border-radius:12px;padding:17px;margin:12px 0;background:rgba(127,145,145,.06);min-width:0}
+.sd-dev h2{font-size:19px;margin:0 0 10px}
+.sd-dev p{margin:6px 0 12px}
+.sd-dev input:not([type=hidden]),.sd-dev button{font:inherit;max-width:100%;box-sizing:border-box;padding:8px 10px;margin:3px 2px;border-radius:6px}
+.sd-dev input:not([type=hidden]){border:1px solid #81928e99}
+.sd-dev label{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%;margin-right:10px}
+.sd-dev .sd-table{max-width:100%;overflow-x:auto}
+.sd-dev table{width:100%;border-collapse:collapse;font-size:14px}
+.sd-dev td,.sd-dev th{text-align:left;border-bottom:1px solid #81928e66;padding:9px;overflow-wrap:anywhere}
+.sd-dev .sd-code{overflow-wrap:anywhere;user-select:all;font-family:monospace;font-size:1.15em;font-weight:700;line-height:1.6}
+.sd-dev .sd-error{color:#b42318;font-weight:700}
+.sd-dev .sd-danger{background:#b42318;color:#fff;border:none;cursor:pointer}
+.sd-dev .sd-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700}
+.sd-dev .sd-paid{background:#15734733;color:#157347}
+.sd-dev .sd-iowo{background:#0d6efd28;color:#0d6efd}
+.sd-dev .sd-trial{background:#d9770628;color:#b45309}
+.sd-dev .sd-exp{background:#b4231828;color:#b42318}
+.sd-dev form.inline{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.sd-dev small{opacity:.8;overflow-wrap:anywhere}
+</style>
+<div class="sd-dev">
+<h2 class="sd-title">SynthDeck Live</h2>
+<p>New installations get a <strong>30-day free trial</strong>. IOWO accounts activate for <strong>lifetime free</strong>. Activation codes are locked to <strong>1 computer</strong>—use <strong>Release device</strong> below to let a user move their code to another PC.</p>
+
+<div class="sd-cards">
+  <div class="sd-card"><strong>{{ installations|length }}</strong>Total installations</div>
+  <div class="sd-card"><strong>{{ trial_count }}</strong>Still in trial</div>
+  <div class="sd-card"><strong>{{ paid_count }}</strong>Active paid codes</div>
+  <div class="sd-card"><strong>{{ iowo_count }}</strong>Free IOWO accounts</div>
+  <div class="sd-card"><strong>{{ '%.2f'|format(total_paid) }}</strong>Total paid</div>
+</div>
+
+{% if message %}<p class="sd-error" role="alert">{{message}}</p>{% endif %}
+
+{% if generated %}
+<section class="sd-panel">
+  <h2>Single-Computer Activation Code Created</h2>
+  <p class="sd-code" id="sd-new-code">{{generated}}</p>
+  <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('sd-new-code').textContent)">Copy code</button>
+  <p>Copy this code now and send it privately to the user. Only its hash is stored; the full code cannot be displayed again.</p>
+</section>
+{% endif %}
+
+<section class="sd-panel">
+  <h2>Generate 1-Computer Activation Code</h2>
+  <form method="post" action="{{ url_for('worship_technology', app='synthdeck') }}">
+    <input type="hidden" name="csrf_token" value="{{csrf}}">
+    <input type="hidden" name="action" value="generate">
+    <label>Recipient / Church <input name="name" required maxlength="150" placeholder="Name or church"></label>
+    <label>Amount paid <input name="amount_paid" type="number" step="0.01" min="0" value="0" style="width:120px"></label>
+    <button type="submit">Generate 1-PC activation code</button>
+  </form>
+</section>
+
+<section class="sd-panel">
+  <h2>Licenses &amp; Payments</h2>
+  <div class="sd-table">
+    <table>
+      <thead><tr><th>Recipient</th><th>Access</th><th>Amount Paid</th><th>Computer Slot</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for item in licenses %}
+        <tr>
+          <td>{{item.name}}{% if item.username %}<br><small>{{item.username}}</small>{% endif %}</td>
+          <td>
+            {% if item.kind == 'iowo' %}<span class="sd-badge sd-iowo">Free IOWO</span>{% else %}<span class="sd-badge sd-paid">1-PC Code</span>{% endif %}
+            {% if item.cancelled %} · <span class="sd-badge sd-exp">Cancelled</span>{% endif %}
+          </td>
+          <td>
+            <form class="inline" method="post" action="{{ url_for('worship_technology', app='synthdeck') }}">
+              <input type="hidden" name="csrf_token" value="{{csrf}}">
+              <input type="hidden" name="action" value="update_amount">
+              <input type="hidden" name="subject" value="{{item.id}}">
+              <input name="amount_paid" type="number" step="0.01" min="0" value="{{ '%.2f'|format(item.amount_paid or 0) }}" style="width:95px">
+              <button type="submit">Save</button>
+            </form>
+          </td>
+          <td>{{item.active}} / {{ 2 if item.kind == 'iowo' else 1 }}</td>
+          <td>
+            {% if not item.cancelled %}
+            <form class="inline" method="post" action="{{ url_for('worship_technology', app='synthdeck') }}" onsubmit="return confirm('Cancel this license and deactivate its computer?')">
+              <input type="hidden" name="csrf_token" value="{{csrf}}">
+              <input type="hidden" name="action" value="cancel">
+              <input type="hidden" name="subject" value="{{item.id}}">
+              <button type="submit">Cancel</button>
+            </form>
+            {% endif %}
+            <form class="inline" method="post" action="{{ url_for('worship_technology', app='synthdeck') }}" onsubmit="return confirm('Permanently delete this account/license and its registered devices?')">
+              <input type="hidden" name="csrf_token" value="{{csrf}}">
+              <input type="hidden" name="action" value="delete_license">
+              <input type="hidden" name="subject" value="{{item.id}}">
+              <button type="submit" class="sd-danger">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5">No SynthDeck Live licenses yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sd-panel">
+  <h2>Registered Computers</h2>
+  <p>Click <strong>Release device</strong> to free a computer slot so the user can reuse their activation code on a new computer.</p>
+  <div class="sd-table">
+    <table>
+      <thead><tr><th>License</th><th>Computer</th><th>Activated</th><th>Last Seen</th><th>State</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for device in devices %}
+        <tr>
+          <td>{{device.license_name}}</td>
+          <td>{{device.name}}<br><small>{{device.id}}</small></td>
+          <td>{{datefmt(device.created)}}</td>
+          <td>{{datefmt(device.last_used)}}</td>
+          <td>{{'Released' if device.revoked else 'Active'}}</td>
+          <td>
+            {% if not device.revoked %}
+            <form class="inline" method="post" action="{{ url_for('worship_technology', app='synthdeck') }}" onsubmit="return confirm('Release this computer so the code can be used on another computer?')">
+              <input type="hidden" name="csrf_token" value="{{csrf}}">
+              <input type="hidden" name="action" value="revoke">
+              <input type="hidden" name="subject" value="{{device.id}}">
+              <button type="submit">Release device</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6">No registered computers yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sd-panel">
+  <h2>All Software Installations &amp; Trial Monitor</h2>
+  <p>Tracks every computer where SynthDeck Live was installed, showing who is still in 30-day trial vs. who has activated.</p>
+  <div class="sd-table">
+    <table>
+      <thead><tr><th>Computer</th><th>Version</th><th>First Installed</th><th>Last Seen</th><th>Status</th><th>Paid</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for inst in installations %}
+        <tr>
+          <td>{{inst.device_name}}<br><small>{{inst.binding[:16]}}…</small></td>
+          <td>{{inst.app_version or '—'}}</td>
+          <td>{{datefmt(inst.first_seen)}}</td>
+          <td>{{datefmt(inst.last_seen)}}</td>
+          <td>
+            {% if inst.status == 'paid' %}
+              <span class="sd-badge sd-paid">Paid · {{inst.license_name}}</span>
+            {% elif inst.status == 'iowo' %}
+              <span class="sd-badge sd-iowo">IOWO · {{inst.license_name}}</span>
+            {% elif inst.trial_ends > now %}
+              <span class="sd-badge sd-trial">Trial ({{ ((inst.trial_ends - now + 86399) // 86400) }}d left)</span>
+            {% else %}
+              <span class="sd-badge sd-exp">Trial Expired</span>
+            {% endif %}
+          </td>
+          <td>{{ '%.2f'|format(inst.amount_paid or 0) if inst.status == 'paid' else '—' }}</td>
+          <td>
+            <form class="inline" method="post" action="{{ url_for('worship_technology', app='synthdeck') }}" onsubmit="return confirm('Delete this installation record?')">
+              <input type="hidden" name="csrf_token" value="{{csrf}}">
+              <input type="hidden" name="action" value="delete_installation">
+              <input type="hidden" name="subject" value="{{inst.binding}}">
+              <button type="submit" class="sd-danger">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7">No installations recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sd-panel">
+  <h2>Developer Contact Link</h2>
+  <form method="post" action="{{ url_for('worship_technology', app='synthdeck') }}">
+    <input type="hidden" name="csrf_token" value="{{csrf}}">
+    <input type="hidden" name="action" value="messenger">
+    <input name="messenger" value="{{settings.get('messenger','https://www.facebook.com/pijeme.franco.walawala')}}" required size="55">
+    <button type="submit">Save contact link</button>
+  </form>
+</section>
+
+<section class="sd-panel">
+  <h2>Recent Actions</h2>
+  <div class="sd-table">
+    <table>
+      <thead><tr><th>Action</th><th>Subject</th><th>Time</th></tr></thead>
+      <tbody>
+        {% for entry in history %}
+        <tr><td>{{entry.action}}</td><td>{{entry.subject}}</td><td>{{datefmt(entry.created)}}</td></tr>
+        {% else %}
+        <tr><td colspan="3">No recent activity.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+</div>
+{% endblock %}

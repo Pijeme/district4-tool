@@ -58,6 +58,7 @@ from mobile_bible_api import register_mobile_bible_routes
 import sys
 from media_studio_api import register_media_studio_routes
 from mixhub_api import register_mixhub_routes
+from synthdeck_api import register_synthdeck_routes
 from software_downloads import register_software_downloads_routes
 from sermon_ebooks import register_sermon_ebooks_routes
 from pastor_report_pdf import build_monthly_activity_report_pdf, monthly_report_filename
@@ -2831,6 +2832,7 @@ register_bible_study_routes(app)
 register_mobile_bible_routes(app)
 register_media_studio_routes(app, sys.modules[__name__])
 register_mixhub_routes(app, sys.modules[__name__])
+register_synthdeck_routes(app, sys.modules[__name__])
 register_software_downloads_routes(app, sys.modules[__name__])
 register_sermon_ebooks_routes(app)
 register_ai_assistant(app)
@@ -3437,7 +3439,7 @@ def before_request():
     if request.endpoint in ('event_progress','event_thumbnail','event_opening_status'):
         # Polling and small roster photos never log visits or sync Google.
         return
-    if request.blueprint in ('bible_mobile', 'media_studio_api', 'mixhub_api', 'software_downloads'):
+    if request.blueprint in ('bible_mobile', 'media_studio_api', 'mixhub_api', 'synthdeck_api', 'software_downloads'):
         # Bearer-token calls authenticate in their blueprint. Only mobile login
         # refreshes the account mirror; note polling must not trigger Sheets sync
         # or browser-session visit logging before the device is authenticated.
