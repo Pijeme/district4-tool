@@ -207,12 +207,34 @@ def register_media_studio_routes(app, owner):
                     deleted INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, payload TEXT NOT NULL,
                     mutation_id TEXT NOT NULL, mutation_hash TEXT NOT NULL,
                     PRIMARY KEY(account_key,setlist_id));
+                CREATE TABLE IF NOT EXISTS voice_diagnostics (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL CHECK(kind IN ('song','sermon')),
+                    app_version TEXT NOT NULL DEFAULT '',
+                    device_name TEXT NOT NULL DEFAULT '',
+                    language TEXT NOT NULL DEFAULT '',
+                    engine TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '',
+                    source_label TEXT NOT NULL DEFAULT '',
+                    setlist_name TEXT NOT NULL DEFAULT '',
+                    songs_json TEXT NOT NULL DEFAULT '[]',
+                    chunks INTEGER NOT NULL DEFAULT 0,
+                    auto_adv INTEGER NOT NULL DEFAULT 0,
+                    jumps INTEGER NOT NULL DEFAULT 0,
+                    matched INTEGER NOT NULL DEFAULT 0,
+                    dropped INTEGER NOT NULL DEFAULT 0,
+                    errors INTEGER NOT NULL DEFAULT 0,
+                    avg_ms INTEGER NOT NULL DEFAULT 0,
+                    entries_count INTEGER NOT NULL DEFAULT 0,
+                    report_text TEXT NOT NULL DEFAULT '',
+                    payload_json TEXT NOT NULL,
+                    created INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS voice_diagnostics_created ON voice_diagnostics(created DESC);
             """)
             if "amount_paid" not in {r[1] for r in db.execute("PRAGMA table_info(external_accounts)").fetchall()}:
                 db.execute("ALTER TABLE external_accounts ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0")
             if "amount_paid" not in {r[1] for r in db.execute("PRAGMA table_info(activation_codes)").fetchall()}:
                 db.execute("ALTER TABLE activation_codes ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0")
-            _ensure_diag_table(db)
             with db:
                 yield db
 
