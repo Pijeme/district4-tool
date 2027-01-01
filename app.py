@@ -3129,14 +3129,68 @@ def media_studio_publish_release():
 def media_studio_developer_page():
     _require_website_owner()
     import media_studio_lyrics as lyrics
+    import media_studio_api as ms_api
     if not session.get("website_activity_csrf"):
         session["website_activity_csrf"] = secrets.token_urlsafe(32)
+    diag_filter = request.args.get("diag_kind", "").strip().lower()
+    if diag_filter not in ("song", "sermon"):
+        diag_filter = ""
+    diag_stats, diag_rows = ms_api.diagnostics_list(app, kind=diag_filter, limit=100)
     response = make_response(render_template("media_studio_developer.html",
         lyrics_status=lyrics.database_status(), lyrics_job=lyrics.job_status(),
-        lyrics_csrf=session["website_activity_csrf"]))
+        lyrics_csrf=session["website_activity_csrf"],
+        diag_stats=diag_stats, diag_rows=diag_rows, diag_filter=diag_filter))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response
+
+
+@app.get("/ao-tool/media-studio/diagnostics/<diag_id>")
+def media_studio_diagnostic_detail(diag_id):
+    _require_website_owner()
+    import media_studio_api as ms_api
+    if not session.get("website_activity_csrf"):
+        session["website_activity_csrf"] = secrets.token_urlsafe(32)
+    item = ms_api.diagnostic_get(diag_id, app)
+    if not item:
+        abort(404)
+    response = make_response(render_template("media_studio_diagnostic_detail.html",
+        diag=item, csrf=session["website_activity_csrf"]))
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+@app.get("/ao-tool/media-studio/diagnostics/<diag_id>/download/<fmt>")
+def media_studio_diagnostic_download(diag_id, fmt):
+    _require_website_owner()
+    import media_studio_api as ms_api
+    if fmt not in ("json", "txt"):
+        abort(404)
+    item = ms_api.diagnostic_get(diag_id, app)
+    if not item:
+        abort(404)
+    if fmt == "json":
+        body = json.dumps(item["payload"], ensure_ascii=False, indent=2)
+        mime = "application/json; charset=utf-8"
+    else:
+        body = item.get("report_text") or json.dumps(item["payload"], ensure_ascii=False, indent=2)
+        mime = "text/plain; charset=utf-8"
+    response = make_response(body)
+    response.headers["Content-Type"] = mime
+    response.headers["Content-Disposition"] = f'attachment; filename="{diag_id}.{fmt}"'
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+@app.post("/ao-tool/media-studio/diagnostics/<diag_id>/delete")
+def media_studio_diagnostic_delete(diag_id):
+    _require_website_owner(write=True)
+    import media_studio_api as ms_api
+    if ms_api.diagnostic_delete(diag_id, app):
+        flash("Diagnostic report deleted.", "success")
+    return redirect(url_for("media_studio_developer_page"))
 
 
 @app.post("/ao-tool/media-studio/import")
@@ -3151,15 +3205,18 @@ def media_studio_import():
 def media_studio_duplicates():
     _require_website_owner(write=True)
     import media_studio_lyrics as lyrics
+    import media_studio_api as ms_api
     title = request.form.get("title", "").strip()
     text = request.form.get("lyrics", "").strip()
     language = request.form.get("language", "")
     if len(title) > 300 or len(text) > 20000 or (language and language not in lyrics.LANGUAGES):
         abort(400)
+    diag_stats, diag_rows = ms_api.diagnostics_list(app, kind="", limit=100)
     response = make_response(render_template("media_studio_developer.html",
         lyrics_status=lyrics.database_status(), lyrics_job=lyrics.job_status(),
         lyrics_csrf=session["website_activity_csrf"], duplicate_results=lyrics.find_duplicates(title, text, language),
-        duplicate_title=title, duplicate_lyrics=text, duplicate_language=language))
+        duplicate_title=title, duplicate_lyrics=text, duplicate_language=language,
+        diag_stats=diag_stats, diag_rows=diag_rows, diag_filter=""))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response

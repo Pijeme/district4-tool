@@ -21,6 +21,132 @@ PREFIX = "/api/v1/media-studio"
 ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 LANGUAGES = ("Cebuano", "English", "Tagalog")
+DIAG_MAX_REPORTS = 1000
+
+
+def _diag_db_path(app_or_path=None):
+    if app_or_path is None:
+        return Path(data_path("media_studio_accounts.db")).resolve()
+    if isinstance(app_or_path, (str, Path)):
+        return Path(app_or_path).resolve()
+    return Path(app_or_path.config.get("MEDIA_STUDIO_AUTH_DATABASE") or data_path("media_studio_accounts.db")).resolve()
+
+
+def _ensure_diag_table(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS voice_diagnostics (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL CHECK(kind IN ('song','sermon')),
+            app_version TEXT NOT NULL DEFAULT '',
+            device_name TEXT NOT NULL DEFAULT '',
+            language TEXT NOT NULL DEFAULT '',
+            engine TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            source_label TEXT NOT NULL DEFAULT '',
+            setlist_name TEXT NOT NULL DEFAULT '',
+            songs_json TEXT NOT NULL DEFAULT '[]',
+            chunks INTEGER NOT NULL DEFAULT 0,
+            auto_adv INTEGER NOT NULL DEFAULT 0,
+            jumps INTEGER NOT NULL DEFAULT 0,
+            matched INTEGER NOT NULL DEFAULT 0,
+            dropped INTEGER NOT NULL DEFAULT 0,
+            errors INTEGER NOT NULL DEFAULT 0,
+            avg_ms INTEGER NOT NULL DEFAULT 0,
+            entries_count INTEGER NOT NULL DEFAULT 0,
+            report_text TEXT NOT NULL DEFAULT '',
+            payload_json TEXT NOT NULL,
+            created INTEGER NOT NULL
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS voice_diagnostics_created ON voice_diagnostics(created DESC)")
+
+
+def _safe_int(val, default=0, low=0, high=10000000):
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, n))
+
+
+def _safe_str(val, max_len=200):
+    if not isinstance(val, str):
+        return ""
+    return val.strip()[:max_len]
+
+
+def diagnostics_list(app_or_path=None, kind="", limit=100):
+    path = _diag_db_path(app_or_path)
+    if not path.is_file():
+        return {"total": 0, "song": 0, "sermon": 0, "avg_ms": 0}, []
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        _ensure_diag_table(db)
+        stat_row = db.execute(
+            "SELECT count(*) AS total, "
+            "COALESCE(sum(CASE WHEN kind='song' THEN 1 ELSE 0 END), 0) AS song, "
+            "COALESCE(sum(CASE WHEN kind='sermon' THEN 1 ELSE 0 END), 0) AS sermon, "
+            "COALESCE(ROUND(AVG(NULLIF(avg_ms, 0))), 0) AS avg_ms "
+            "FROM voice_diagnostics"
+        ).fetchone()
+        stats = {
+            "total": int(stat_row["total"] or 0),
+            "song": int(stat_row["song"] or 0),
+            "sermon": int(stat_row["sermon"] or 0),
+            "avg_ms": int(stat_row["avg_ms"] or 0),
+        }
+        where = " WHERE kind=?" if kind in ("song", "sermon") else ""
+        params = [kind, max(1, min(300, int(limit or 100)))] if where else [max(1, min(300, int(limit or 100)))]
+        rows = db.execute(
+            "SELECT id,kind,app_version,device_name,language,engine,model,source_label,setlist_name,"
+            "chunks,auto_adv,jumps,matched,dropped,errors,avg_ms,entries_count,created "
+            "FROM voice_diagnostics" + where + " ORDER BY created DESC LIMIT ?",
+            params,
+        ).fetchall()
+        items = []
+        for r in rows:
+            item = dict(r)
+            item["created_label"] = datetime.fromtimestamp(r["created"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            items.append(item)
+        return stats, items
+
+
+def diagnostic_get(diag_id, app_or_path=None):
+    if not isinstance(diag_id, str) or not ID.fullmatch(diag_id):
+        return None
+    path = _diag_db_path(app_or_path)
+    if not path.is_file():
+        return None
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        _ensure_diag_table(db)
+        row = db.execute("SELECT * FROM voice_diagnostics WHERE id=?", (diag_id,)).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        item["created_label"] = datetime.fromtimestamp(row["created"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        try:
+            item["songs"] = json.loads(row["songs_json"] or "[]")
+        except ValueError:
+            item["songs"] = []
+        try:
+            item["payload"] = json.loads(row["payload_json"] or "{}")
+        except ValueError:
+            item["payload"] = {}
+        return item
+
+
+def diagnostic_delete(diag_id, app_or_path=None):
+    if not isinstance(diag_id, str) or not ID.fullmatch(diag_id):
+        return False
+    path = _diag_db_path(app_or_path)
+    if not path.is_file():
+        return False
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        _ensure_diag_table(db)
+        with db:
+            cur = db.execute("DELETE FROM voice_diagnostics WHERE id=?", (diag_id,))
+            return cur.rowcount > 0
 
 
 def register_media_studio_routes(app, owner):
@@ -86,6 +212,7 @@ def register_media_studio_routes(app, owner):
                 db.execute("ALTER TABLE external_accounts ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0")
             if "amount_paid" not in {r[1] for r in db.execute("PRAGMA table_info(activation_codes)").fetchall()}:
                 db.execute("ALTER TABLE activation_codes ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0")
+            _ensure_diag_table(db)
             with db:
                 yield db
 
@@ -181,7 +308,7 @@ def register_media_studio_routes(app, owner):
             return error("Request exceeds the allowed size.", 413)
         if not isinstance(request.get_json(silent=True), dict):
             return error("A JSON object is required.", 400)
-        if request.endpoint in ("media_studio_api.activate", "media_studio_api.activate_code"):
+        if request.endpoint in ("media_studio_api.activate", "media_studio_api.activate_code", "media_studio_api.submit_diagnostics"):
             return None
         header = request.headers.get("Authorization", "")
         token = header[7:] if header.startswith("Bearer ") else ""
@@ -584,6 +711,135 @@ def register_media_studio_routes(app, owner):
     def download():
         body=request.get_json()
         return lyrics_response(lambda sync:sync.download(body.get("languages"),body.get("songs")))
+
+    @api.post("/diagnostics")
+    def submit_diagnostics():
+        # Opt-in voice diagnostics upload (Song Lyrics & Sermon Auto Verse).
+        # No raw audio, passwords, or activation keys are accepted or stored.
+        ip_bucket = int(time.time()) // 600
+        ip_key = hash_text("diag_ip:" + str(request.remote_addr or ""))
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM attempts WHERE bucket < ?", (ip_bucket - 1,))
+            row = db.execute("SELECT bucket,count FROM attempts WHERE key=?", (ip_key,)).fetchone()
+            if row and row["bucket"] == ip_bucket and row["count"] >= 30:
+                return error("Too many diagnostic uploads. Try again later.", 429)
+            db.execute(
+                "INSERT INTO attempts VALUES (?,?,1) ON CONFLICT(key) DO UPDATE SET "
+                "count=CASE WHEN bucket=excluded.bucket THEN count+1 ELSE 1 END,bucket=excluded.bucket",
+                (ip_key, ip_bucket),
+            )
+        body = request.get_json()
+        kind = _safe_str(body.get("kind"), 20).lower()
+        if kind not in ("song", "sermon"):
+            return error("Diagnostic kind must be 'song' or 'sermon'.", 400)
+        stats_in = body.get("stats") if isinstance(body.get("stats"), dict) else {}
+        entries_in = body.get("entries") if isinstance(body.get("entries"), list) else []
+        songs_in = body.get("songs") if isinstance(body.get("songs"), list) else []
+        clean_entries = []
+        for entry in entries_in[:400]:
+            if not isinstance(entry, dict):
+                continue
+            item = {
+                "t": _safe_str(entry.get("t"), 40),
+                "song": _safe_str(entry.get("song"), 180),
+                "heard": _safe_str(entry.get("heard"), 500),
+                "action": _safe_str(entry.get("action"), 240),
+                "dur": round(float(entry.get("dur") or 0), 2) if isinstance(entry.get("dur"), (int, float)) else 0,
+                "ms": _safe_int(entry.get("ms"), 0, 0, 120000),
+            }
+            if entry.get("ref"):
+                item["ref"] = _safe_str(entry.get("ref"), 120)
+            clean_entries.append(item)
+        clean_songs = []
+        for s in songs_in[:40]:
+            if not isinstance(s, dict):
+                continue
+            title = _safe_str(s.get("title"), 200)
+            if not title:
+                continue
+            song_obj = {
+                "title": title,
+                "language": _safe_str(s.get("language"), 40),
+                "artist": _safe_str(s.get("artist"), 140),
+            }
+            secs = s.get("sections")
+            if isinstance(secs, list):
+                clean_secs = []
+                for sec in secs[:40]:
+                    if isinstance(sec, dict):
+                        lines = sec.get("lyrics") if isinstance(sec.get("lyrics"), list) else []
+                        clean_secs.append({
+                            "label": _safe_str(sec.get("label"), 80),
+                            "lyrics": [_safe_str(ln, 240) for ln in lines[:40] if isinstance(ln, str)],
+                        })
+                if clean_secs:
+                    song_obj["sections"] = clean_secs
+            clean_songs.append(song_obj)
+        chunks = _safe_int(stats_in.get("chunks"), len(clean_entries), 0, 1000000)
+        auto_adv = _safe_int(stats_in.get("auto_adv", stats_in.get("advanced")), 0, 0, 1000000)
+        jumps = _safe_int(stats_in.get("jumps", stats_in.get("navs")), 0, 0, 1000000)
+        matched = _safe_int(stats_in.get("matched"), 0, 0, 1000000)
+        dropped = _safe_int(stats_in.get("dropped"), 0, 0, 1000000)
+        errors = _safe_int(stats_in.get("errors"), 0, 0, 1000000)
+        avg_ms = _safe_int(stats_in.get("avg_ms", stats_in.get("avgMs")), 0, 0, 120000)
+        report_text = body.get("report_text") if isinstance(body.get("report_text"), str) else ""
+        if len(report_text) > 200000:
+            report_text = report_text[:200000]
+        client_id = _safe_str(body.get("client_id"), 64)
+        diag_id = "diag_" + (client_id if (client_id and ID.fullmatch(client_id)) else secrets.token_hex(12))
+        now_ts = int(time.time())
+        clean_payload = {
+            "id": diag_id,
+            "kind": kind,
+            "app_version": _safe_str(body.get("app_version"), 40),
+            "device_name": _safe_str(body.get("device_name"), 100),
+            "language": _safe_str(body.get("language"), 40),
+            "engine": _safe_str(body.get("engine"), 40),
+            "model": _safe_str(body.get("model"), 120),
+            "source_label": _safe_str(body.get("source_label"), 180),
+            "setlist_name": _safe_str(body.get("setlist_name"), 180),
+            "songs": clean_songs,
+            "stats": {
+                "chunks": chunks,
+                "auto_adv": auto_adv,
+                "jumps": jumps,
+                "matched": matched,
+                "dropped": dropped,
+                "errors": errors,
+                "avg_ms": avg_ms,
+            },
+            "entries": clean_entries,
+            "report_text": report_text,
+            "created": now_ts,
+        }
+        payload_json = json.dumps(clean_payload, ensure_ascii=False, separators=(",", ":"))
+        songs_json = json.dumps(clean_songs, ensure_ascii=False, separators=(",", ":"))
+        if len(payload_json.encode("utf-8")) > 480 * 1024:
+            return error("Diagnostic report exceeds 480 KB.", 413)
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT OR IGNORE INTO voice_diagnostics "
+                "(id,kind,app_version,device_name,language,engine,model,source_label,setlist_name,"
+                "songs_json,chunks,auto_adv,jumps,matched,dropped,errors,avg_ms,entries_count,"
+                "report_text,payload_json,created) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    diag_id, kind, clean_payload["app_version"], clean_payload["device_name"],
+                    clean_payload["language"], clean_payload["engine"], clean_payload["model"],
+                    clean_payload["source_label"], clean_payload["setlist_name"], songs_json,
+                    chunks, auto_adv, jumps, matched, dropped, errors, avg_ms,
+                    len(clean_entries), report_text, payload_json, now_ts,
+                ),
+            )
+            # Keep newest DIAG_MAX_REPORTS entries to bound SQLite size.
+            db.execute(
+                "DELETE FROM voice_diagnostics WHERE id NOT IN "
+                "(SELECT id FROM voice_diagnostics ORDER BY created DESC LIMIT ?)",
+                (DIAG_MAX_REPORTS,),
+            )
+        return jsonify(ok=True, id=diag_id)
 
     @api.post("/updates/latest")
     def latest_update():

@@ -1,0 +1,108 @@
+{% extends "worship_technology.html" %}
+{% set technology_app = 'media-studio' %}
+{% block technology_content %}
+<style>
+.ms-diag{margin:16px 0 32px;color:inherit;line-height:1.5}
+.ms-diag-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+.ms-diag-head h2{margin:0;font-size:21px}
+.ms-diag-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ms-diag-actions form{margin:0}
+.ms-btn{display:inline-flex;align-items:center;padding:7px 12px;border-radius:8px;border:1px solid #6b7f7b66;background:rgba(127,145,145,.1);color:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}
+.ms-btn-danger{color:#c62828;border-color:rgba(198,40,40,.35);background:rgba(198,40,40,.06)}
+.ms-panel{border:1px solid #81928e55;border-radius:12px;padding:16px;margin:12px 0;background:rgba(127,145,145,.055)}
+.ms-meta{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ms-meta div{border:1px solid #81928e33;border-radius:8px;padding:8px 10px;background:rgba(255,255,255,.35);font-size:13px}
+.ms-meta strong{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;opacity:.68}
+.ms-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.ms-table th,.ms-table td{padding:7px 9px;border-bottom:1px solid #81928e33;text-align:left;vertical-align:top}
+.ms-table th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;opacity:.72}
+pre.ms-pre{white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:420px;overflow:auto;padding:12px;border-radius:8px;background:rgba(0,0,0,.06);border:1px solid #81928e33}
+@media(max-width:700px){.ms-meta{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+
+<section class="ms-diag">
+  <div class="ms-diag-head">
+    <div>
+      <h2>{{ 'Song Voice Lyrics' if diag.kind == 'song' else 'Sermon Auto Verse' }} Diagnostic</h2>
+      <div style="opacity:.75;font-size:13px">{{ diag.id }} · {{ diag.created_label }}</div>
+    </div>
+    <div class="ms-diag-actions">
+      <a class="ms-btn" href="{{ url_for('media_studio_developer_page') }}">&larr; Back</a>
+      <a class="ms-btn" href="{{ url_for('media_studio_diagnostic_download', diag_id=diag.id, fmt='txt') }}">Download .txt</a>
+      <a class="ms-btn" href="{{ url_for('media_studio_diagnostic_download', diag_id=diag.id, fmt='json') }}">Download .json</a>
+      <form method="post" action="{{ url_for('media_studio_diagnostic_delete', diag_id=diag.id) }}" onsubmit="return confirm('Delete this diagnostic report?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="ms-btn ms-btn-danger" type="submit">Delete</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="ms-panel">
+    <div class="ms-meta">
+      <div><strong>App Version</strong>{{ diag.app_version or '—' }}</div>
+      <div><strong>Language</strong>{{ diag.language or 'auto' }}</div>
+      <div><strong>Engine</strong>{{ diag.engine or '—' }}</div>
+      <div><strong>Model</strong>{{ diag.model or '—' }}</div>
+      <div><strong>Source</strong>{{ diag.source_label or '—' }}</div>
+      <div><strong>Setlist / Scope</strong>{{ diag.setlist_name or '—' }}</div>
+      <div><strong>Device</strong>{{ diag.device_name or 'Anonymous' }}</div>
+      <div><strong>Latency / Dropped</strong>{{ diag.avg_ms }} ms · {{ diag.dropped }} dropped · {{ diag.errors }} err</div>
+    </div>
+  </div>
+
+  {% if diag.songs %}
+  <div class="ms-panel">
+    <h3 style="margin:0 0 8px;font-size:16px">Setlist &amp; Songs ({{ diag.songs|length }})</h3>
+    <ul style="margin:0;padding-left:20px;font-size:13px">
+      {% for s in diag.songs %}
+        <li>
+          <strong>{{ s.title }}</strong>
+          {% if s.artist %} — {{ s.artist }}{% endif %}
+          {% if s.language %} ({{ s.language }}){% endif %}
+          {% if s.sections %} · {{ s.sections|length }} sections{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if diag.payload.entries %}
+  <div class="ms-panel">
+    <h3 style="margin:0 0 8px;font-size:16px">Recorded Phrases ({{ diag.payload.entries|length }})</h3>
+    <div style="overflow-x:auto">
+      <table class="ms-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Time</th>
+            <th>ms</th>
+            <th>{{ 'Song' if diag.kind == 'song' else 'Ref / Context' }}</th>
+            <th>Heard</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in diag.payload.entries %}
+          <tr>
+            <td>{{ loop.index }}</td>
+            <td style="white-space:nowrap">{{ e.t or '' }}</td>
+            <td>{{ e.ms or 0 }}</td>
+            <td>{{ e.song or e.ref or '' }}</td>
+            <td>{{ e.heard or '' }}</td>
+            <td>{{ e.action or 'NONE' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if diag.report_text %}
+  <div class="ms-panel">
+    <h3 style="margin:0 0 8px;font-size:16px">Raw Report (.txt)</h3>
+    <pre class="ms-pre">{{ diag.report_text }}</pre>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

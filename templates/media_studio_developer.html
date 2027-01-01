@@ -2,81 +2,225 @@
 {% set technology_app = 'media-studio' %}
 {% block technology_content %}
 <style>
-.ms-dev{margin:18px 0;padding:0;color:inherit;line-height:1.55}
-.ms-dev .ms-app-title{font-size:23px;margin:0 0 4px}.ms-dev h2{font-size:19px;margin:0 0 10px}
-.ms-dev h3{font-size:15px;margin:14px 0 5px}.ms-dev p{margin:6px 0 12px}
-.ms-dev .ms-panel{border:1px solid #81928e66;border-radius:12px;padding:17px;margin:12px 0;background:rgba(127,145,145,.06)}
-.ms-dev .ms-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.ms-dev .ms-grid .ms-panel{margin:0}.ms-dev ol,.ms-dev ul{padding-left:22px;margin:7px 0}
-.ms-dev li{margin:4px 0}.ms-dev .ms-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
-.ms-dev .ms-muted{opacity:.78;font-size:13px}.ms-dev summary{cursor:pointer;font-weight:650}
-@media(max-width:680px){.ms-dev{padding:0}.ms-dev .ms-grid{grid-template-columns:1fr}}
+.ms-dev{margin:16px 0 32px;color:inherit;line-height:1.5}
+.ms-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px}
+.ms-head h2{font-size:22px;margin:0}
+.ms-head p{margin:3px 0 0;opacity:.75;font-size:13.5px}
+.ms-actions{display:flex;flex-wrap:wrap;gap:8px}
+.ms-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:9px;border:1px solid #6b7f7b66;background:rgba(127,145,145,.1);color:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s}
+.ms-btn:hover{background:rgba(127,145,145,.2);border-color:#6b7f7baa}
+.ms-btn-primary{background:#2f5bff;border-color:#2f5bff;color:#fff}
+.ms-btn-primary:hover{background:#244be0;border-color:#244be0}
+.ms-btn-danger{color:#c62828;border-color:rgba(198,40,40,.35);background:rgba(198,40,40,.06)}
+.ms-btn-danger:hover{background:rgba(198,40,40,.14)}
+.ms-btn-sm{padding:4px 9px;font-size:12px;border-radius:7px}
+.ms-panel{border:1px solid #81928e55;border-radius:14px;padding:18px;margin:14px 0;background:rgba(127,145,145,.055)}
+.ms-panel-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.ms-panel-head h3{font-size:17px;margin:0}
+.ms-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0 14px}
+.ms-stat{border:1px solid #81928e44;border-radius:10px;padding:12px 14px;background:rgba(255,255,255,.35)}
+.ms-stat-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.68}
+.ms-stat-value{font-size:22px;font-weight:750;margin-top:2px}
+.ms-pills{display:flex;flex-wrap:wrap;gap:6px}
+.ms-pill{padding:5px 11px;border-radius:999px;border:1px solid #81928e55;font-size:12.5px;font-weight:600;text-decoration:none;color:inherit;background:transparent}
+.ms-pill.active{background:#2f5bff;border-color:#2f5bff;color:#fff}
+.ms-table-wrap{overflow-x:auto}
+.ms-table{width:100%;border-collapse:collapse;font-size:13px}
+.ms-table th,.ms-table td{padding:9px 10px;border-bottom:1px solid #81928e33;text-align:left;vertical-align:middle}
+.ms-table th{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;opacity:.72;white-space:nowrap}
+.ms-table tr:last-child td{border-bottom:none}
+.ms-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em}
+.ms-badge-song{background:rgba(47,91,255,.14);color:#1f44cc}
+.ms-badge-sermon{background:rgba(16,135,96,.15);color:#0b6e4e}
+.ms-row-actions{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.ms-row-actions form{margin:0}
+.ms-lang-row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+.ms-lang-chip{border:1px solid #81928e44;border-radius:8px;padding:6px 11px;font-size:13px;background:rgba(255,255,255,.35)}
+.ms-muted{opacity:.72;font-size:12.5px}
+.ms-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ms-field{margin-bottom:10px}
+.ms-field label{display:block;font-size:12.5px;font-weight:600;margin-bottom:4px}
+.ms-field input,.ms-field select,.ms-field textarea{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #81928e66;background:rgba(255,255,255,.65);color:inherit;font-size:13px}
+.ms-empty{padding:22px 12px;text-align:center;opacity:.72;font-size:13.5px}
+details.ms-details summary{cursor:pointer;font-weight:650;font-size:14px;padding:4px 0}
+@media(max-width:720px){.ms-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.ms-grid-2{grid-template-columns:1fr}}
 </style>
+
 <section class="ms-dev">
-  <h2 class="ms-app-title">Worship Media Studio</h2>
-  <p>Project plan and private Master Lyrics staging administration. The desktop project remains independent of the District 4 Tool.</p>
-  <div class="ms-panel">
-    <h2>Current phase — Song Mode</h2>
-    <p><strong>Status:</strong> Backend staging and interface planning. Finish and test this phase before developing Sermon Mode. Existing local camera system is the foundation.</p>
-    <ol>
-      <li>Main interface and global mode navigation.</li><li>Independent and linked LED wall / Facebook outputs.</li><li>Background engine, folders and global scene editor.</li><li>Lyrics presentation, presets and setlists.</li><li>Master Lyrics, church activation and online/offline synchronization.</li><li>Presentation Only mode, Windows 10 compatibility target and categorized performance settings.</li><li>Three optional local browser remotes: Presentation, Facebook and LED wall; camera preview battery/charging/connection indicators where supported.</li><li>End-to-end church service testing.</li>
-    </ol>
+  <div class="ms-head">
+    <div>
+      <h2>Worship Media Studio</h2>
+      <p>Licenses, Master Lyrics library, backups, software releases, and AI voice diagnostics.</p>
+    </div>
+    <div class="ms-actions">
+      <a class="ms-btn ms-btn-primary" href="{{ url_for('media_studio_admin.index') }}">Master Lyrics Manager</a>
+      <a class="ms-btn" href="{{ url_for('media_studio_licenses') }}">Licenses &amp; Devices</a>
+      <a class="ms-btn" href="{{ url_for('media_studio_maintenance_page') }}">Backups &amp; Updates</a>
+    </div>
   </div>
-  <div class="ms-grid">
-    <article class="ms-panel"><h2>Song Mode interface</h2><ul>
-      <li>Always-accessible Live, Song and Sermon modes.</li><li>Live (Program) and Next (Preview) with Take Live.</li><li>LED wall / Facebook / Both target selector; independent, synchronized lyrics or identical composition.</li><li>Separate mini live camera previews, up to nine cameras; preserve existing zoom, pan and transitions.</li><li>Searchable Master Lyrics, song editor, setlist and verse/chorus arrangement.</li>
-    </ul></article>
-    <article class="ms-panel"><h2>Lyrics design</h2><ul>
-      <li>Upper one line or two lines.</li><li>Lower one line or two lines.</li><li>Full-screen lyrics.</li><li>Custom position, draggable/resizable text area, font, size, color, alignment, shadow, outline and background opacity.</li><li>Save reusable presets separately for LED and Facebook; clear lyrics without removing background.</li>
-    </ul></article>
-    <article class="ms-panel"><h2>Backgrounds &amp; global scenes</h2><ul>
-      <li>Single cameras, saved scenes, images, looping videos, black, clear and custom color.</li><li>Index user-selected local media folders; thumbnails, favorites and quick transitions.</li><li>Preset multi-source layouts with assignable cameras, images and video loops.</li><li>Drag, resize, crop, layer, hide and lock sources; save scenes and recall them globally.</li><li>Camera / Scene shortcut context: Numpad 1–9 selects camera or saved scene; 0 standby. Keep context visible.</li><li>Keep lyrics independent of scene changes. Reuse the engine in all modes.</li>
-    </ul></article>
-    <article class="ms-panel"><h2>Accounts &amp; synchronization</h2><ul>
-      <li>Reuse District 4 church identities; one-time activation per installation, securely stored revocable device token, no repeated login.</li><li>Website API and server database coordinate updates; Google Drive for backups and shared storage, local SQLite for offline operation.</li><li>Account-specific setlists, optional church sharing, download to another activated laptop.</li><li>Startup synchronization online; retain local changes and allow offline fallback if the service is unavailable.</li><li>Version and conflict tracking; avoid nonessential transfers during a broadcast. Camera media stays local.</li>
-    </ul><p class="ms-muted">Startup message: IOWO Media Studio is synchronizing your song library, setlists and saved changes to keep your data secure and available across your devices.</p></article>
-  </div>
+
+  <!-- Voice Diagnostics Inbox -->
   <div class="ms-panel">
-    <h2>License &amp; device management</h2>
-    <p>Monitor activated installations, manage the two-device IOWO limit, generate one-time external church codes and renew existing workspaces.</p>
-    <p><a href="{{ url_for('media_studio_licenses') }}">Open License &amp; Device Management</a></p>
-  </div>
-  <div class="ms-panel">
-    <h2>Master Lyrics — administration</h2>
-    <p><a href="{{ url_for('media_studio_maintenance_page') }}">Database backups, recovery and software updates</a></p>
-    <p><a href="{{ url_for('media_studio_admin.index') }}">Open Master Lyrics Manager — search, add, edit and review submissions</a></p>
-    <p><strong>Account API:</strong> Pastor account activation, device list and revocation, private versioned setlists. Desktop integration and live activation testing are still required.</p>
-    <p class="ms-muted">Authenticated church downloads and incremental synchronization are available. Manage the global sharing switch in Master Lyrics Manager; ensure distribution rights.</p>
-    <p><strong>{{ lyrics_status.total }} songs</strong> · {{ lyrics_status.artists }} artist labels</p>
-    <ul>{% for language, count in lyrics_status.languages.items() %}<li>{{ language }}: {{ count }}</li>{% endfor %}</ul>
-    <p>Release: {{ lyrics_status.release or 'Not imported' }} · Last successful import: {{ lyrics_status.imported_at or 'Never' }}</p>
-    {% if lyrics_status.error %}<p role="alert">{{ lyrics_status.error }}</p>{% endif %}
-    {% if lyrics_job.message %}<p role="status">{{ lyrics_job.message }}</p>{% endif %}
-    <form method="post" action="{{ url_for('media_studio_import') }}">
-      <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
-      <button type="submit" {% if lyrics_job.state == 'running' %}disabled{% endif %}>Import / refresh from private Google Drive</button>
-    </form>
-    {% if lyrics_job.state == 'running' %}<p>Import running. Refresh this page to check progress.</p>{% endif %}
-    <p class="ms-muted">The import validates SHA-256, schema, language counts, stable song IDs and arrangement references before refreshing the staging snapshot in one transaction; owner edits and reviews are retained. Lyrics download endpoints require an activated church device.</p>
-    <h3>Duplicate candidate check</h3>
-    <form method="post" action="{{ url_for('media_studio_duplicates') }}">
-      <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
-      <p><label>Song title <input name="title" maxlength="300" value="{{ duplicate_title|default('') }}"></label></p>
-      <p><label>Language <select name="language"><option value="">All</option>{% for lang in lyrics_status.languages %}<option {% if duplicate_language|default('') == lang %}selected{% endif %}>{{ lang }}</option>{% endfor %}</select></label></p>
-      <p><label>Lyrics (optional)<br><textarea name="lyrics" rows="5" maxlength="20000" style="width:100%;box-sizing:border-box">{{ duplicate_lyrics|default('') }}</textarea></label></p>
-      <button type="submit">Check duplicate candidates</button>
-    </form>
-    {% if duplicate_results is defined %}
-      {% if duplicate_results %}<ul>{% for song in duplicate_results %}<li>{{ song.title }} — {{ song.artist }} ({{ song.language }}) · Title {{ song.title_score }}% / Lyrics {{ song.lyric_score }}%</li>{% endfor %}</ul>{% else %}<p>No candidates found. This is not proof of uniqueness.</p>{% endif %}
+    <div class="ms-panel-head">
+      <h3>Voice Diagnostics Inbox</h3>
+      <div class="ms-pills">
+        <a class="ms-pill {% if not diag_filter %}active{% endif %}" href="{{ url_for('media_studio_developer_page') }}">All ({{ diag_stats.total }})</a>
+        <a class="ms-pill {% if diag_filter == 'song' %}active{% endif %}" href="{{ url_for('media_studio_developer_page', diag_kind='song') }}">Song Lyrics ({{ diag_stats.song }})</a>
+        <a class="ms-pill {% if diag_filter == 'sermon' %}active{% endif %}" href="{{ url_for('media_studio_developer_page', diag_kind='sermon') }}">Sermon Auto Verse ({{ diag_stats.sermon }})</a>
+      </div>
+    </div>
+    <div class="ms-stats">
+      <div class="ms-stat">
+        <div class="ms-stat-label">Total Reports</div>
+        <div class="ms-stat-value">{{ diag_stats.total }}</div>
+      </div>
+      <div class="ms-stat">
+        <div class="ms-stat-label">Song Lyrics</div>
+        <div class="ms-stat-value">{{ diag_stats.song }}</div>
+      </div>
+      <div class="ms-stat">
+        <div class="ms-stat-label">Sermon Auto Verse</div>
+        <div class="ms-stat-value">{{ diag_stats.sermon }}</div>
+      </div>
+      <div class="ms-stat">
+        <div class="ms-stat-label">Avg Latency</div>
+        <div class="ms-stat-value">{{ diag_stats.avg_ms }} ms</div>
+      </div>
+    </div>
+
+    {% if diag_rows %}
+    <div class="ms-table-wrap">
+      <table class="ms-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Type</th>
+            <th>Version</th>
+            <th>Lang</th>
+            <th>Engine / Model</th>
+            <th>Setlist / Source</th>
+            <th>Summary</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in diag_rows %}
+          <tr>
+            <td style="white-space:nowrap">{{ d.created_label }}</td>
+            <td>
+              {% if d.kind == 'song' %}
+                <span class="ms-badge ms-badge-song">Song</span>
+              {% else %}
+                <span class="ms-badge ms-badge-sermon">Sermon</span>
+              {% endif %}
+            </td>
+            <td>{{ d.app_version or '—' }}</td>
+            <td>{{ d.language or 'auto' }}</td>
+            <td>
+              <strong>{{ d.engine or '—' }}</strong>
+              {% if d.model %}<div class="ms-muted">{{ d.model }}</div>{% endif %}
+            </td>
+            <td>
+              {{ d.setlist_name or '—' }}
+              {% if d.source_label %}<div class="ms-muted">{{ d.source_label }}</div>{% endif %}
+            </td>
+            <td style="white-space:nowrap">
+              {{ d.chunks }} chunks
+              {% if d.kind == 'song' %}
+                · {{ d.auto_adv }} adv · {{ d.jumps }} jmp
+              {% else %}
+                · {{ d.matched }} match · {{ d.auto_adv }} adv
+              {% endif %}
+              · {{ d.dropped }} drop · {{ d.avg_ms }} ms
+            </td>
+            <td>
+              <div class="ms-row-actions">
+                <a class="ms-btn ms-btn-sm" href="{{ url_for('media_studio_diagnostic_detail', diag_id=d.id) }}">View</a>
+                <a class="ms-btn ms-btn-sm" href="{{ url_for('media_studio_diagnostic_download', diag_id=d.id, fmt='txt') }}">TXT</a>
+                <a class="ms-btn ms-btn-sm" href="{{ url_for('media_studio_diagnostic_download', diag_id=d.id, fmt='json') }}">JSON</a>
+                <form method="post" action="{{ url_for('media_studio_diagnostic_delete', diag_id=d.id) }}" onsubmit="return confirm('Delete this diagnostic report?');">
+                  <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
+                  <button class="ms-btn ms-btn-sm ms-btn-danger" type="submit">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="ms-empty">No diagnostic reports received yet. Opt-in reports from Song Voice Lyrics and Sermon Auto Verse will appear here automatically.</div>
     {% endif %}
-    <ul><li>Share authorized songs in a central Master Lyrics library.</li><li>Check titles and normalized lyrics for exact and near duplicates; show existing and submitted versions.</li><li>If the contributor insists, keep their version available locally and queue it for owner review instead of merging it into the master list.</li><li>Owner review: compare submitted and existing versions, approve a separate song, reject or merge explicitly.</li></ul>
+    <p class="ms-muted" style="margin:10px 0 0">Opt-in uploads only contain transcripts, setlist/song names, matched actions/verses, and timing stats. No raw audio, passwords, or activation keys are ever collected.</p>
   </div>
+
+  <!-- Master Lyrics Status & Sync -->
   <div class="ms-panel">
-    <h2>Reserved phases — do not implement yet</h2>
-    <details><summary>Sermon Mode</summary><p>Bible search and multiple translations, scripture playlists, PowerPoint import and slide navigation, images and videos, split-screen / picture-in-picture combinations of slides and live video, custom scenes and verse overlays. Revisit PowerPoint animations and embedded-media support.</p></details>
-    <details><summary>Live Mode</summary><p>Instant announcements, scrolling ticker, lower thirds, logo, countdown, announcements, welcome and standby screens. Instant ticker accessible from other modes.</p></details>
-    <details><summary>Preparation, audio and remote operation</summary><p>Saved service schedules and preparation of songs, scriptures, presentations and media. Future audio mixer and IOWO Virtual Microphone. Optional local remote operator controls.</p></details>
+    <div class="ms-panel-head">
+      <h3>Master Lyrics Library</h3>
+      <span class="ms-muted">{{ lyrics_status.total }} songs · {{ lyrics_status.artists }} artist labels</span>
+    </div>
+    <div class="ms-lang-row">
+      {% for language, count in lyrics_status.languages.items() %}
+        <div class="ms-lang-chip"><strong>{{ language }}:</strong> {{ count }}</div>
+      {% endfor %}
+    </div>
+    <p class="ms-muted" style="margin:4px 0 12px">
+      Release: <strong>{{ lyrics_status.release or 'Not imported' }}</strong> ·
+      Last import: <strong>{{ lyrics_status.imported_at or 'Never' }}</strong>
+    </p>
+    {% if lyrics_status.error %}<p role="alert" style="color:#c62828;font-weight:600">{{ lyrics_status.error }}</p>{% endif %}
+    {% if lyrics_job.message %}<p role="status"><strong>{{ lyrics_job.message }}</strong></p>{% endif %}
+    <div class="ms-actions">
+      <form method="post" action="{{ url_for('media_studio_import') }}">
+        <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
+        <button class="ms-btn" type="submit" {% if lyrics_job.state == 'running' %}disabled{% endif %}>Import / refresh from Google Drive</button>
+      </form>
+      <a class="ms-btn" href="{{ url_for('media_studio_admin.index') }}">Open Master Lyrics Manager</a>
+    </div>
+    {% if lyrics_job.state == 'running' %}<p class="ms-muted">Import running. Refresh this page to check progress.</p>{% endif %}
   </div>
-  <p class="ms-muted">Staging import and duplicate candidate checks are enabled for the website owner only. Church device activation and versioned setlist endpoints are implemented; owner song editing and submission review are implemented; authenticated lyrics synchronization is implemented; desktop integration and verification remain future phases.</p>
+
+  <!-- Duplicate Candidate Check -->
+  <div class="ms-panel">
+    <details class="ms-details" {% if duplicate_results is defined %}open{% endif %}>
+      <summary>Duplicate Candidate Check</summary>
+      <form method="post" action="{{ url_for('media_studio_duplicates') }}" style="margin-top:12px">
+        <input type="hidden" name="csrf_token" value="{{ lyrics_csrf }}">
+        <div class="ms-grid-2">
+          <div class="ms-field">
+            <label>Song title</label>
+            <input name="title" maxlength="300" value="{{ duplicate_title|default('') }}">
+          </div>
+          <div class="ms-field">
+            <label>Language</label>
+            <select name="language">
+              <option value="">All</option>
+              {% for lang in lyrics_status.languages %}
+                <option {% if duplicate_language|default('') == lang %}selected{% endif %}>{{ lang }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="ms-field">
+          <label>Lyrics (optional)</label>
+          <textarea name="lyrics" rows="4" maxlength="20000">{{ duplicate_lyrics|default('') }}</textarea>
+        </div>
+        <button class="ms-btn" type="submit">Check duplicate candidates</button>
+      </form>
+      {% if duplicate_results is defined %}
+        {% if duplicate_results %}
+          <ul style="margin:12px 0 0;padding-left:20px">
+            {% for song in duplicate_results %}
+              <li><strong>{{ song.title }}</strong> — {{ song.artist }} ({{ song.language }}) · Title {{ song.title_score }}% / Lyrics {{ song.lyric_score }}%</li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="ms-muted" style="margin:10px 0 0">No candidates found.</p>
+        {% endif %}
+      {% endif %}
+    </details>
+  </div>
 </section>
 {% endblock %}
