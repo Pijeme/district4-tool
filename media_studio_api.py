@@ -734,7 +734,7 @@ def register_media_studio_routes(app, owner):
         body=request.get_json()
         return lyrics_response(lambda sync:sync.download(body.get("languages"),body.get("songs")))
 
-    @api.post("/diagnostics")
+    @api.route("/diagnostics", methods=["GET", "POST"])
     def submit_diagnostics():
         # Opt-in voice diagnostics upload (Song Lyrics & Sermon Auto Verse).
         # No raw audio, passwords, or activation keys are accepted or stored.

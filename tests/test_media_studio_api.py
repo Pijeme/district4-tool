@@ -50,6 +50,22 @@ class MediaStudioApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.get_json()
 
+    def test_diagnostics_request_contract_and_storage(self):
+        import media_studio_api as api
+        response = self.client.get(PREFIX + "/diagnostics")
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(response.get_json()["error"], "Use a JSON POST request.")
+        self.assertEqual(self.post("/diagnostics", {"kind": "invalid"}).status_code, 400)
+        response = self.post("/diagnostics", {"kind": "song", "stats": {"chunks": 2, "avg_ms": 120}})
+        self.assertEqual(response.status_code, 200)
+        diag_id = response.get_json()["id"]
+        stats, rows = api.diagnostics_list(self.app)
+        self.assertEqual(stats, {"total": 1, "song": 1, "sermon": 0, "avg_ms": 120})
+        self.assertEqual(rows[0]["id"], diag_id)
+        self.assertEqual(api.diagnostic_get(diag_id, self.app)["payload"]["stats"]["chunks"], 2)
+        self.assertTrue(api.diagnostic_delete(diag_id, self.app))
+        self.assertIsNone(api.diagnostic_get(diag_id, self.app))
+
     def test_scope_revocation_and_password_change(self):
         self.assertEqual(self.post("/devices").status_code, 401)
         self.assertEqual(self.post("/activate", {"username":"member","password":"password","device_name":"PC"}).status_code, 401)
