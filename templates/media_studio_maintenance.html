@@ -1,6 +1,7 @@
-{% extends "base.html" %}
+{% extends "worship_technology.html" %}
+{% set technology_app = 'media-studio' %}
 {% block title %}Media Studio Maintenance{% endblock %}
-{% block content %}
+{% block technology_content %}
 <section style="max-width:900px;margin:20px auto;padding:15px;line-height:1.55">
 <p><a href="{{ url_for('media_studio_developer_page') }}">Media Studio Developer</a></p>
 <h1>Media Studio maintenance</h1>
