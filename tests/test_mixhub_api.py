@@ -84,7 +84,9 @@ class MixHubTests(unittest.TestCase):
             guard()
             return render_template("media_studio_developer.html",
                 lyrics_status=types.SimpleNamespace(total=0, artists=0, languages={}),
-                lyrics_job={}, lyrics_csrf=session.get("website_activity_csrf", ""))
+                lyrics_job={}, lyrics_csrf=session.get("website_activity_csrf", ""),
+                diag_stats={"total": 0, "song": 0, "sermon": 0, "avg_ms": 0},
+                diag_rows=[], diag_filter="")
         register_mixhub_routes(self.app, self.owner)
         self.client = self.app.test_client()
 
@@ -219,6 +221,8 @@ class MixHubTests(unittest.TestCase):
         self.assertEqual(media.status_code, 200)
         media_page = media.get_data(as_text=True)
         self.assertIn("Master Lyrics", media_page)
+        self.assertIn("Voice Diagnostics Inbox", media_page)
+        self.assertIn("No diagnostic reports received yet.", media_page)
         self.assertIn('app=media-studio" aria-current="page"', media_page)
         self.assertIn("Worship MixHub", media_page)
         self.assertEqual(self.client.get("/ao-tool/media-studio").status_code, 200)
