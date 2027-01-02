@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,8 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 from flask import Flask, abort, request, session, g, render_template
 from jinja2 import ChoiceLoader, DictLoader
@@ -28,6 +31,7 @@ if importlib.util.find_spec("runtime_config") is None:
     sys.modules["runtime_config"] = runtime
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mixhub_api import register_mixhub_routes
+import mixhub_api
 
 @contextmanager
 def connect(path):
@@ -52,7 +56,7 @@ class MixHubTests(unittest.TestCase):
                 (" duplicate ", "other-password", "Second", "", "", "")])
         self.app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / "templates"))
         self.app.secret_key = secrets.token_hex(32)
-        self.app.config.update(TESTING=True, MIXHUB_DATABASE=str(self.root / "mixhub.db"))
+        self.app.config.update(TESTING=True, MIXHUB_DATABASE=str(self.root / "mixhub.db"), MIXHUB_UPDATE_DIR=str(self.root / "updates"))
         self.connections = []
         def get_db():
             if "test_accounts" not in g:
@@ -270,6 +274,115 @@ class MixHubTests(unittest.TestCase):
         self.app.secret_key = secrets.token_hex(32)
         self.assertEqual(self.client.post("/api/v1/mixhub/activate", json=[]).status_code, 400)
         self.assertEqual(self.client.post("/api/v1/mixhub/activate", data="x"*8193, content_type="application/json").status_code, 400)
+    def publish_apk(self, content=b"synthetic APK bytes", upload=True):
+        sha = hashlib.sha256(content).hexdigest()
+        fields = dict(action="release", version="0.3.16", version_code="316",
+                      url="https://github.com/Pijeme/worship-mixhub/releases/download/v0.3.16/Worship-MixHub-0.3.16.apk", sha256=sha)
+        if upload:
+            fields["apk"] = (io.BytesIO(content), "Worship-MixHub-0.3.16.apk")
+        return sha, self.admin(**fields)
+
+    def test_private_release_upload_and_public_download(self):
+        sha, response = self.publish_apk()
+        self.assertEqual(response.status_code, 200)
+        metadata = self.client.get("/api/v1/mixhub/updates/latest").json["release"]
+        self.assertEqual(metadata["download_url"], mixhub_api.UPDATE_BASE + sha + ".apk")
+        anonymous = self.app.test_client()
+        with patch("mixhub_api._update_open", side_effect=AssertionError("Cached APK must not call GitHub")):
+            response = anonymous.get("/api/v1/mixhub/updates/apk/" + sha + ".apk")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data, b"synthetic APK bytes")
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertEqual(response.mimetype, "application/vnd.android.package-archive")
+            response.close()
+            response = anonymous.get("/api/v1/mixhub/updates/apk/" + sha + ".apk", headers={"Range": "bytes=0-3"})
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(response.data, b"synt")
+            response.close()
+        self.assertEqual(anonymous.get("/api/v1/mixhub/updates/apk/" + "0"*64 + ".apk").status_code, 404)
+
+    def test_direct_website_upload_needs_no_github_release(self):
+        content = b"synthetic direct website APK"
+        sha = hashlib.sha256(content).hexdigest()
+        result = self.admin(action="release", version="0.3.16", version_code="316", url="", sha256=sha,
+                            apk=(io.BytesIO(content), "Worship-MixHub-0.3.16.apk"))
+        self.assertEqual(result.status_code, 200)
+        release = self.client.get("/api/v1/mixhub/updates/latest").json["release"]
+        self.assertEqual(release["url"], mixhub_api.UPDATE_BASE + sha + ".apk")
+        response = self.app.test_client().get("/api/v1/mixhub/updates/apk/" + sha + ".apk")
+        self.assertEqual(response.data, content)
+        response.close()
+        result = self.admin(action="release", version="0.3.17", version_code="317", url="", sha256="b"*64)
+        self.assertIn("Attach the APK", result.get_data(as_text=True))
+        self.assertEqual(self.client.get("/api/v1/mixhub/updates/latest").json["release"]["version_code"], 316)
+
+    def test_bad_upload_does_not_publish(self):
+        result = self.admin(action="release", version="0.3.16", version_code="316",
+                            url="https://github.com/Pijeme/worship-mixhub/releases/download/v0.3.16/app.apk",
+                            sha256="a"*64, apk=(io.BytesIO(b"wrong bytes"), "app.apk"))
+        self.assertIn("checksum does not match", result.get_data(as_text=True))
+        self.assertIsNone(self.client.get("/api/v1/mixhub/updates/latest").json["release"])
+        self.assertEqual(list((self.root / "updates").iterdir()), [])
+        client = self.app.test_client()
+        self.assertEqual(client.post("/ao-tool/mixhub/licenses", data={"action": "release", "apk": (io.BytesIO(b"bytes"), "app.apk")}).status_code, 403)
+
+    def test_missing_or_corrupted_cached_apk_fails_closed(self):
+        sha, _ = self.publish_apk(upload=False)
+        route = "/api/v1/mixhub/updates/apk/" + sha + ".apk"
+        with patch.dict("os.environ", {"MIXHUB_GITHUB_TOKEN": ""}):
+            self.assertEqual(self.client.get(route).status_code, 503)
+            directory = self.root / "updates"
+            (directory / (sha + ".apk")).write_bytes(b"changed bytes")
+            self.assertEqual(self.client.get(route).status_code, 503)
+
+    def test_server_github_token_is_not_forwarded_or_exposed(self):
+        content = b"synthetic APK bytes"
+        sha, _ = self.publish_apk(content, upload=False)
+        self.app.config["MIXHUB_GITHUB_TOKEN"] = "synthetic-server-token"
+        metadata = dict(tag_name="v0.3.16", draft=False, assets=[dict(id=123, name="Worship-MixHub-0.3.16.apk", state="uploaded", size=len(content), digest="sha256:" + sha)])
+        class Response(io.BytesIO):
+            status = 200
+        calls = []
+        def github(request):
+            calls.append(request)
+            if "/releases/tags/" in request.full_url:
+                return Response(json.dumps(metadata).encode())
+            if "/releases/assets/" in request.full_url:
+                raise HTTPError(request.full_url, 302, "Found", {"Location": "https://release-assets.githubusercontent.com/synthetic?signature=temporary"}, io.BytesIO())
+            return Response(content)
+        with patch("mixhub_api._update_open", side_effect=github):
+            response = self.app.test_client().get("/api/v1/mixhub/updates/apk/" + sha + ".apk")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data, content)
+            self.assertNotIn("synthetic-server-token", str(response.headers))
+            response.close()
+        self.assertEqual(calls[0].get_header("Authorization"), "Bearer synthetic-server-token")
+        self.assertEqual(calls[1].get_header("Authorization"), "Bearer synthetic-server-token")
+        self.assertIsNone(calls[2].get_header("Authorization"))
+        self.assertNotIn("synthetic-server-token", self.client.get("/api/v1/mixhub/updates/latest").get_data(as_text=True))
+
+    def test_github_redirect_and_checksum_failures_are_not_cached(self):
+        sha, _ = self.publish_apk(upload=False)
+        self.app.config["MIXHUB_GITHUB_TOKEN"] = "synthetic-server-token"
+        metadata = dict(tag_name="v0.3.16", draft=False, assets=[dict(id=123, name="Worship-MixHub-0.3.16.apk", state="uploaded", size=19)])
+        class Response(io.BytesIO):
+            status = 200
+        for location in ("http://release-assets.githubusercontent.com/file", "https://evil.example/file", "https://api.github.com/anything", "https://user@release-assets.githubusercontent.com/file"):
+            with self.subTest(location=location):
+                with patch("mixhub_api._update_open", side_effect=[Response(json.dumps(metadata).encode()), HTTPError("https://api.github.com", 302, "Found", {"Location": location}, io.BytesIO())]):
+                    response = self.client.get("/api/v1/mixhub/updates/apk/" + sha + ".apk")
+                    self.assertEqual(response.status_code, 503)
+                    self.assertNotIn("synthetic-server-token", response.get_data(as_text=True))
+        with patch("mixhub_api._update_open", side_effect=[Response(json.dumps(metadata).encode()), Response(b"wrong APK")]):
+            self.assertEqual(self.client.get("/api/v1/mixhub/updates/apk/" + sha + ".apk").status_code, 503)
+        self.assertEqual(list((self.root / "updates").iterdir()), [])
+
+    def test_oversize_upload_is_discarded(self):
+        with patch.object(mixhub_api, "MAX_APK_BYTES", 4):
+            sha, result = self.publish_apk()
+        self.assertIn("150 MB limit", result.get_data(as_text=True))
+        self.assertIsNone(self.client.get("/api/v1/mixhub/updates/latest").json["release"])
+        self.assertEqual(list((self.root / "updates").iterdir()), [])
 
 
 if __name__ == "__main__":

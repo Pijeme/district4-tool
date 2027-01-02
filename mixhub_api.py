@@ -4,17 +4,104 @@ from contextlib import closing, contextmanager
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import re
 import secrets
 import sqlite3
+import tempfile
 import time
-from urllib.parse import urlparse
+from urllib.error import HTTPError
+from urllib.parse import quote, unquote, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from flask import Blueprint, abort, g, jsonify, make_response, render_template, request, session
+from flask import Blueprint, abort, g, jsonify, make_response, render_template, request, send_file, session
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from runtime_config import data_path
+
+MAX_APK_BYTES = 150 * 1024 * 1024
+UPDATE_BASE = "https://iowod4tool.coresite.pro/api/v1/mixhub/updates/apk/"
+GITHUB_API = "https://api.github.com/repos/Pijeme/worship-mixhub"
+
+
+class _NoUpdateRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A GitHub Authorization header must never follow an asset redirect.
+        return None
+
+
+def _update_open(request):
+    return build_opener(_NoUpdateRedirect()).open(request, timeout=15)
+
+
+def _store_update(stream, destination, expected_sha):
+    """Only complete, checksum-verified APK bytes become downloadable."""
+    fd, temporary = tempfile.mkstemp(prefix=".upload-", dir=destination.parent)
+    try:
+        total, sha = 0, hashlib.sha256()
+        with os.fdopen(fd, "wb") as output:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_APK_BYTES:
+                    raise ValueError("The APK exceeds the 150 MB limit.")
+                sha.update(chunk)
+                output.write(chunk)
+        if not total or not hmac.compare_digest(sha.hexdigest(), expected_sha):
+            raise ValueError("APK checksum does not match the release metadata.")
+        os.replace(temporary, destination)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _fetch_github_update(release, token, destination):
+    path = urlparse(release["url"]).path
+    match = re.fullmatch(r"/Pijeme/worship-mixhub/releases/download/([^/]+)/([^/]+\.apk)", path)
+    if not match:
+        raise ValueError("Invalid GitHub release source.")
+    tag, filename = (unquote(part) for part in match.groups())
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Worship-MixHub-Updater"}
+    with _update_open(Request(GITHUB_API + "/releases/tags/" + quote(tag, safe=""), headers=headers)) as response:
+        raw = response.read(2 * 1024 * 1024 + 1)
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError("Release response is too large.")
+        metadata = json.loads(raw)
+    if metadata.get("draft") or metadata.get("tag_name") != tag:
+        raise ValueError("Release is not published.")
+    assets = [item for item in metadata.get("assets", []) if item.get("name") == filename and item.get("state") == "uploaded"]
+    if len(assets) != 1:
+        raise ValueError("Published APK not found.")
+    asset = assets[0]
+    if type(asset.get("id")) is not int or asset["id"] < 1 or not 0 < asset.get("size", 0) <= MAX_APK_BYTES:
+        raise ValueError("Invalid APK asset.")
+    if asset.get("digest") and asset["digest"] != "sha256:" + release["sha256"]:
+        raise ValueError("GitHub APK checksum does not match.")
+    target = GITHUB_API + "/releases/assets/" + str(asset["id"])
+    headers["Accept"] = "application/octet-stream"
+    for hop in range(5):
+        try:
+            with _update_open(Request(target, headers=headers if hop == 0 else {"Accept": "application/octet-stream"})) as response:
+                if response.status != 200:
+                    raise ValueError("APK download failed.")
+                _store_update(response, destination, release["sha256"])
+                return
+        except HTTPError as exc:
+            location = exc.headers.get("Location", "")
+            status = exc.code
+            exc.close()
+            if status not in (301, 302, 303, 307, 308):
+                raise
+            redirected = urlparse(location)
+            if (redirected.scheme != "https" or redirected.netloc not in
+                    ("release-assets.githubusercontent.com", "objects.githubusercontent.com") or redirected.fragment):
+                raise ValueError("Unrecognized APK redirect.")
+            target = location
+    raise ValueError("Too many APK redirects.")
 
 
 def register_mixhub_routes(app, owner):
@@ -125,7 +212,7 @@ def register_mixhub_routes(app, owner):
 
     @api.before_request
     def authenticate():
-        if request.endpoint == "mixhub_api.latest_update":
+        if request.endpoint in ("mixhub_api.latest_update", "mixhub_api.download_update"):
             return None
         if not secret():
             return error("Activation service is not configured.", 503)
@@ -266,18 +353,58 @@ def register_mixhub_routes(app, owner):
         with database() as db:
             row = db.execute("SELECT value FROM settings WHERE key='release'").fetchone()
             messenger = db.execute("SELECT value FROM settings WHERE key='messenger'").fetchone()
-        return jsonify(ok=True, release=json.loads(row[0]) if row else None, messenger=messenger[0] if messenger else "")
+        release = json.loads(row[0]) if row else None
+        if release:
+            release["download_url"] = UPDATE_BASE + release["sha256"] + ".apk"
+        return jsonify(ok=True, release=release, messenger=messenger[0] if messenger else "")
+
+    def update_path(sha):
+        if not re.fullmatch(r"[a-f0-9]{64}", sha):
+            raise ValueError("Invalid APK checksum.")
+        directory = Path(app.config.get("MIXHUB_UPDATE_DIR") or data_path("mixhub-updates")).resolve()
+        if app.static_folder and (directory == Path(app.static_folder).resolve() or Path(app.static_folder).resolve() in directory.parents):
+            raise ValueError("Update storage must be private.")
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return directory / (sha + ".apk")
+
+    @api.get("/updates/apk/<sha>.apk")
+    def download_update(sha):
+        with database() as db:
+            row = db.execute("SELECT value FROM settings WHERE key='release'").fetchone()
+        release = json.loads(row[0]) if row else None
+        if not release or sha != release["sha256"]:
+            return error("This update is no longer published. Check for updates again.", 404)
+        try:
+            destination = update_path(sha)
+            valid = False
+            if destination.is_file() and 0 < destination.stat().st_size <= MAX_APK_BYTES:
+                checksum = hashlib.sha256()
+                with destination.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(65536), b""):
+                        checksum.update(chunk)
+                valid = hmac.compare_digest(checksum.hexdigest(), sha)
+            if not valid:
+                token = app.config.get("MIXHUB_GITHUB_TOKEN") or os.getenv("MIXHUB_GITHUB_TOKEN", "")
+                if not token:
+                    return error("The developer has not made this APK available yet.", 503)
+                _fetch_github_update(release, token, destination)
+            return send_file(destination, mimetype="application/vnd.android.package-archive",
+                             download_name="Worship-MixHub-" + release["version"] + ".apk", conditional=True, etag=sha)
+        except (OSError, ValueError, TypeError, KeyError):
+            return error("Update download is temporarily unavailable. Please try again later.", 503)
 
     def valid_release(form):
         version, version_code = form.get("version", "").strip(), form.get("version_code", "")
         url, sha = form.get("url", "").strip(), form.get("sha256", "").strip().lower()
-        parsed = urlparse(url)
         if not re.fullmatch(r"\d+\.\d+\.\d+", version) or not version_code.isdigit() or not 1 <= int(version_code) <= 2100000000:
             raise ValueError("Enter a version and positive Android version code.")
-        if parsed.scheme != "https" or parsed.netloc != "github.com" or not parsed.path.startswith("/Pijeme/worship-mixhub/releases/download/") or not parsed.path.endswith(".apk") or parsed.query or parsed.fragment:
-            raise ValueError("Use an APK in the official MixHub GitHub release repository.")
         if not re.fullmatch(r"[a-f0-9]{64}", sha):
             raise ValueError("Enter the APK SHA-256 checksum.")
+        url = url or UPDATE_BASE + sha + ".apk"
+        parsed = urlparse(url)
+        github = (parsed.scheme == "https" and parsed.netloc == "github.com" and parsed.path.startswith("/Pijeme/worship-mixhub/releases/download/") and parsed.path.endswith(".apk") and not parsed.query and not parsed.fragment)
+        if not github and url != UPDATE_BASE + sha + ".apk":
+            raise ValueError("Use the official GitHub APK URL, or leave the URL blank and attach the APK.")
         return {"version": version, "version_code": int(version_code), "url": url, "sha256": sha, "notes": form.get("notes", "")[:4000]}
 
     def parse_amount(raw):
@@ -293,13 +420,15 @@ def register_mixhub_routes(app, owner):
         return val
 
     def admin():
+        if request.method == "POST" and (request.content_length is None or request.content_length > MAX_APK_BYTES + 65536):
+            abort(413)
         owner._require_website_owner(write=request.method == "POST")
         if not session.get("website_activity_csrf"):
             session["website_activity_csrf"] = secrets.token_urlsafe(32)
         generated, message = None, ""
         with database() as db:
             if request.method == "POST":
-                if request.content_length is None or request.content_length > 16384:
+                if request.form.get("action") != "release" and request.content_length > 16384:
                     abort(413)
                 db.execute("BEGIN IMMEDIATE")
                 action, subject = request.form.get("action"), request.form.get("subject", "")
@@ -343,6 +472,11 @@ def register_mixhub_routes(app, owner):
                         previous = db.execute("SELECT value FROM settings WHERE key='release'").fetchone()
                         if previous and release["version_code"] <= json.loads(previous[0])["version_code"]:
                             raise ValueError("Publish a higher Android version code.")
+                        upload = request.files.get("apk")
+                        if upload and upload.filename:
+                            _store_update(upload.stream, update_path(release["sha256"]), release["sha256"])
+                        if release["url"].startswith(UPDATE_BASE) and not update_path(release["sha256"]).is_file():
+                            raise ValueError("Attach the APK before publishing a website download.")
                         db.execute("INSERT OR REPLACE INTO settings VALUES('release',?)", (json.dumps(release),))
                         audit(db, "release-published", release["version"])
                     except ValueError as exc:
